@@ -77,7 +77,7 @@ struct ChatView: View {
     /// 같은 사람이 이어 보낸 메시지는 간격 4, 그 밖은 12
     private func gap(_ item: ChatItem) -> CGFloat {
         switch item {
-        case .human(_, let c), .request(_, let c): c ? 4 : 12
+        case .human(_, let c), .request(_, let c, _): c ? 4 : 12
         case .claude, .notice: 12
         }
     }

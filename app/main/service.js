@@ -140,7 +140,7 @@ export function createService({ emit, relaunch }) {
   // 서버가 대기 요청을 실행 중인 Claude 에 넣으라고 했다. 실행이 없거나 이미 닫혔으면 ok:false
   function handleInject({ requestId, injectId, text }) {
     let ok = false;
-    try { ok = injectors.get(Number(requestId))?.(String(text)) === true; } catch { /* 못 넣었다고 알린다 */ }
+    try { ok = injectors.get(Number(requestId))?.(String(text), `inject-${Number(injectId)}`) === true; } catch { /* 못 넣었다고 알린다 */ }
     client?.request(MSG.RUN_INJECTED, { requestId, injectId, ok }).catch(() => {});
   }
 

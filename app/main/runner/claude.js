@@ -80,7 +80,13 @@ export function runClaude({
       try { ev = JSON.parse(line); } catch { return; }
       if (!ev || typeof ev !== 'object') return;
       if (!seenSession && ev.session_id) seenSession = ev.session_id;
-      if (ev.type === 'user' && ev.isReplay) { replayed.add(ev.uuid); return; } // 화면에 필요 없다
+      if (ev.type === 'user' && ev.isReplay) {
+        replayed.add(ev.uuid);
+        // 끼워 넣은 글(uuid inject-<요청 id>)을 Claude 가 읽은 순간을 알린다 — 화면은 그 뒤 답을 그 말풍선 아래로 옮긴다
+        const m = /^inject-(\d+)$/.exec(String(ev.uuid ?? ''));
+        if (m) try { onEvent({ type: 'rooms_inject_read', injectId: Number(m[1]) }); } catch (e) { console.error('onEvent 실패', e); }
+        return;
+      }
       if (ev.type === 'result') {
         resultLine = ev;
         // 쓴 글을 모두 읽은 뒤의 result 만 끝이다. 아직 못 읽은 글이 있으면 열어 두고 다음 result 에서 다시 본다

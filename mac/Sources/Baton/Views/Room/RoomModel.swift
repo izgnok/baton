@@ -50,9 +50,14 @@ struct ParsedEvent: Equatable {
     var parts: [ClaudePart] = []
     var cards: [CodeResult] = []
     var run: [RunEvent] = []
+    /// 끼워 넣은 요청을 Claude 가 읽은 표시(rooms_inject_read)면 그 요청 id
+    var injectReadId: Int?
+    /// 이벤트가 서버에 도착한 시각(ms)
+    var at: Double = 0
 
     init?(id: Int, body: String, at: Double) {
         guard let ev = try? JSONDecoder().decode(JSON.self, from: Data(body.utf8)) else { return nil }
+        self.at = at
         parent = ev["parent_tool_use_id"]?.string
         run = RunEvent.parse(ev, id: id, at: at)
         switch ev["type"]?.string {
@@ -74,6 +79,8 @@ struct ParsedEvent: Equatable {
                     }
                 }
             }
+        case "rooms_inject_read":
+            injectReadId = ev["injectId"]?.int
         case "rooms_repo_set":
             if let t = ev["text"]?.string, !t.isEmpty { parts.append(.notice(key: "\(id):r", text: t, warn: false)) }
         case "rooms_code_too_big":
@@ -128,8 +135,10 @@ struct ChatMessage: Identifiable, Equatable {
 /// 채팅에 그릴 한 덩어리
 enum ChatItem: Identifiable, Equatable {
     case human(ChatMessage, continuing: Bool)
-    case request(ChatMessage, continuing: Bool)
-    case claude(requestId: Int, model: String?, parts: [ClaudePart], cards: [CodeResult], progress: ProgressLine?)
+    /// meta: 아래에 붙일 상태 줄의 요청(한 답에 묶인 질문들 중 마지막 말풍선에만). nil 이면 상태 줄 없음
+    case request(ChatMessage, continuing: Bool, meta: ChatMessage?)
+    /// seg: 한 요청의 답을 끼워 넣은 글을 읽은 지점마다 나눈 순번(0 = 요청 바로 아래)
+    case claude(requestId: Int, seg: Int, model: String?, parts: [ClaudePart], cards: [CodeResult], progress: ProgressLine?)
     /// 시스템 안내 한 줄(예: 다른 방에서 갈라졌어요)
     case notice(ChatMessage)
 
@@ -137,8 +146,8 @@ enum ChatItem: Identifiable, Equatable {
         switch self {
         case .notice(let m): "n\(m.id)"
         case .human(let m, _): "m\(m.id)"
-        case .request(let m, _): "r\(m.id)"
-        case .claude(let rid, _, _, _, _): "c\(rid)"
+        case .request(let m, _, _): "r\(m.id)"
+        case .claude(let rid, let seg, _, _, _, _): "c\(rid)-\(seg)"
         }
     }
 }
@@ -232,11 +241,11 @@ final class RoomModel {
     var approvals: [Int: ApprovalWait] { app.roomApprovals[roomId] ?? [:] }
     /// 코드 카드가 들어 있는 첫 Claude 항목의 id
     var firstCardItemID: String? {
-        items.first { if case .claude(_, _, _, let cards, _) = $0 { !cards.isEmpty } else { false } }?.id
+        items.first { if case .claude(_, _, _, _, let cards, _) = $0 { !cards.isEmpty } else { false } }?.id
     }
     var cardKeys: [String] {
         items.flatMap { item -> [String] in
-            if case .claude(_, _, _, let cards, _) = item { cards.map(\.id) } else { [] }
+            if case .claude(_, _, _, _, let cards, _) = item { cards.map(\.id) } else { [] }
         }
     }
 
@@ -458,19 +467,35 @@ final class RoomModel {
         for m in messages where m.kind == "claude_event" {
             if let rid = m.requestId, let ev = m.event { events[rid, default: []].append(ev) }
         }
+        // 한 답에 묶인 질문: 끼워 넣은 요청(injecting·injected)은 request_id 가 부모(실행한 요청)다.
+        // 상태 줄은 묶음의 마지막 말풍선에만 붙이고 부모 상태를 보인다(보내는 중이면 그 요청 상태)
+        let requests = messages.filter { $0.kind == "claude_request" }
+        let byId = Dictionary(requests.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        func runOf(_ m: ChatMessage) -> Int { ["injecting", "injected"].contains(m.status) ? (m.requestId ?? m.id) : m.id }
+        var lastOfRun: [Int: Int] = [:]
+        for m in requests { lastOfRun[runOf(m)] = max(lastOfRun[runOf(m)] ?? 0, m.id) }
+        // 답 블록은 놓일 말풍선(anchor) 아래에 붙인다. anchor 가 목록에 없으면 실행한 요청 아래로
+        var blocksAfter: [Int: [ChatItem]] = [:]
+        var bgPerRequest: [[BackgroundTask]] = []
+        for m in requests {
+            bgPerRequest.append(BackgroundTasks.build((events[m.id] ?? []).flatMap(\.run), requestRunning: m.status == "running"))
+            for (anchor, block) in claudeBlocks(m, events[m.id] ?? []) {
+                blocksAfter[byId[anchor] == nil ? m.id : anchor, default: []].append(block)
+            }
+        }
         var out: [ChatItem] = []
         var lastHuman: Int?
-        var bgPerRequest: [[BackgroundTask]] = []
         for m in messages {
             switch m.kind {
             case "chat":
                 out.append(.human(m, continuing: m.userId != nil && m.userId == lastHuman))
                 lastHuman = m.userId
             case "claude_request":
-                out.append(.request(m, continuing: m.userId != nil && m.userId == lastHuman))
+                let run = runOf(m)
+                let meta: ChatMessage? = lastOfRun[run] != m.id ? nil : (m.status == "injecting" ? m : byId[run] ?? m)
+                out.append(.request(m, continuing: m.userId != nil && m.userId == lastHuman, meta: meta))
                 lastHuman = m.userId
-                bgPerRequest.append(BackgroundTasks.build((events[m.id] ?? []).flatMap(\.run), requestRunning: m.status == "running"))
-                if let block = claudeItem(m, events[m.id] ?? []) { out.append(block); lastHuman = nil }
+                if let blocks = blocksAfter[m.id], !blocks.isEmpty { out.append(contentsOf: blocks); lastHuman = nil }
             case "notice":
                 out.append(.notice(m))
                 lastHuman = nil
@@ -484,7 +509,9 @@ final class RoomModel {
         if follow { version += 1 }
     }
 
-    private func claudeItem(_ req: ChatMessage, _ events: [ParsedEvent]) -> ChatItem? {
+    /// 요청 하나의 답을 끼워 넣은 글을 읽은 지점마다 나눈다. 0번은 요청 아래, k번은 k번째로 읽힌 요청 아래(anchor)에 놓인다.
+    /// 지금 단계 줄은 마지막 블록에만, 지난 시간은 그 블록이 시작된 시각(읽은 시각)부터 잰다. 코드 카드는 마지막 블록에
+    private func claudeBlocks(_ req: ChatMessage, _ events: [ParsedEvent]) -> [(anchor: Int, item: ChatItem)] {
         let cards = events.flatMap(\.cards)
         let model = events.filter { $0.parent == nil }.compactMap(\.model).first
         let run = events.flatMap(\.run)
@@ -492,13 +519,21 @@ final class RoomModel {
         let secs = RunProgress.thinkingSeconds(run)
         let finished = RunProgress.finishedToolIds(run)
 
+        var anchors = [req.id]
+        var since = [req.createdAt]
+        var segOf: [Int] = []
+        for e in events {
+            if let id = e.injectReadId { anchors.append(id); since.append(e.at) }
+            segOf.append(anchors.count - 1)
+        }
+
         // 서브에이전트가 한 일은 그 도구 카드 안으로 옮긴다(부모를 모르는 이벤트는 최상위에 남는다)
-        let entries = events.flatMap { e in e.parts.map { (part: $0, parent: e.parent) } }
+        let entries = events.enumerated().flatMap { i, e in e.parts.map { (part: $0, parent: e.parent, seg: segOf[i]) } }
         let agentIds = Set(entries.compactMap { e -> String? in
             if case .tool(_, let id, let name, _) = e.part, RunProgress.isAgentTool(name) { id } else { nil }
         })
         let grouped = RunProgress.groupByParent(entries, parent: { $0.parent }, parents: agentIds)
-        func render(_ list: [(part: ClaudePart, parent: String?)]) -> [ClaudePart] {
+        func render(_ list: [(part: ClaudePart, parent: String?, seg: Int)]) -> [ClaudePart] {
             list.map { entry in
                 switch entry.part {
                 case .tool(let key, let id, let name, let input) where RunProgress.isAgentTool(name):
@@ -511,14 +546,20 @@ final class RoomModel {
                 }
             }
         }
-        let parts = render(grouped.top)
 
-        var progress: ProgressLine?
-        if running {
-            let step = RunProgress.step(run)
-            progress = ProgressLine(label: step.label, detail: step.detail, since: req.createdAt)
+        var out: [(anchor: Int, item: ChatItem)] = []
+        for k in anchors.indices {
+            let last = k == anchors.count - 1
+            let parts = render(grouped.top.filter { $0.seg == k })
+            var progress: ProgressLine?
+            if last && running {
+                let step = RunProgress.step(events.indices.filter { segOf[$0] == k }.flatMap { events[$0].run })
+                progress = ProgressLine(label: step.label, detail: step.detail, since: since[k])
+            }
+            let segCards = last ? cards : []
+            if parts.isEmpty && segCards.isEmpty && progress == nil { continue }
+            out.append((anchors[k], .claude(requestId: req.id, seg: k, model: model, parts: parts, cards: segCards, progress: progress)))
         }
-        if parts.isEmpty && cards.isEmpty && progress == nil { return nil }
-        return .claude(requestId: req.id, model: model, parts: parts, cards: cards, progress: progress)
+        return out
     }
 }

@@ -45,10 +45,10 @@ struct ChatItemView: View {
     @ViewBuilder private var content: some View {
         switch item {
         case .human(let m, let continuing):
-            HumanMessageView(model: model, m: m, continuing: continuing, isRequest: false)
-        case .request(let m, let continuing):
-            HumanMessageView(model: model, m: m, continuing: continuing, isRequest: true)
-        case .claude(_, let modelName, let parts, let cards, let progress):
+            HumanMessageView(model: model, m: m, continuing: continuing, meta: nil)
+        case .request(let m, let continuing, let meta):
+            HumanMessageView(model: model, m: m, continuing: continuing, meta: meta)
+        case .claude(_, _, let modelName, let parts, let cards, let progress):
             ClaudeGroupView(model: model, modelName: modelName, parts: parts, cards: cards, progress: progress)
         case .notice(let m):
             Text(m.body).typo(.caption).foregroundStyle(Theme.sub)
@@ -63,7 +63,8 @@ struct HumanMessageView: View {
     let model: RoomModel
     let m: ChatMessage
     let continuing: Bool
-    let isRequest: Bool
+    /// 이 말풍선 아래에 상태 줄을 붙일 요청(한 답에 묶인 질문들 중 마지막 말풍선에만, 상태는 부모 요청 것). nil 이면 안 붙인다
+    let meta: ChatMessage?
     @Environment(\.chatWidth) private var chatWidth
 
     private var mine: Bool { m.userId == model.me }
@@ -113,7 +114,7 @@ struct HumanMessageView: View {
                 }
                 if continuing { Color.clear.frame(width: 32, height: 1) } else { avatar }
             }
-            if isRequest { RequestMeta(model: model, m: m, mine: mine).padding(.trailing, 40) }
+            if let meta { RequestMeta(model: model, m: meta, mine: meta.userId == model.me).padding(.trailing, 40) }
         }
         .frame(maxWidth: .infinity, alignment: .trailing)
     }
@@ -132,7 +133,7 @@ struct HumanMessageView: View {
                     }
                 }
             }
-            if isRequest { RequestMeta(model: model, m: m, mine: mine).padding(.leading, 40) }
+            if let meta { RequestMeta(model: model, m: meta, mine: meta.userId == model.me).padding(.leading, 40) }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }

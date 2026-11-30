@@ -284,6 +284,13 @@ export async function startCapture(outDir) {
       hb = setInterval(() => b.request(MSG.RUN_HEARTBEAT, { requestId }).catch(() => {}), 5000);
       await b.request(MSG.RUN_APPROVAL, { requestId, state: 'pending', toolName: 'Bash' });
     });
+    // 실행 중에 끼워 넣은 요청 둘을 Claude 가 함께 읽은 상태: 두 말풍선이 붙고, 그 아래로 답(생각하는 중)이 이어지고, 상태 줄은 마지막에만
+    for (const t of ['@claude 테스트도 같이 돌려 줘', '@claude 결과는 표로 정리해 줘']) {
+      const m = await b.request(MSG.CHAT_SEND, { roomId, text: t });
+      await b.request(MSG.REQUEST_INJECT, { requestId: m.id });
+      await b.request(MSG.RUN_INJECTED, { requestId: runningId, injectId: m.id, ok: true });
+      await event(runningId, { type: 'rooms_inject_read', injectId: m.id });
+    }
     await handlers.sendMessage({ roomId, text: '확인했어요, 이어서 진행해 주세요' });
     // 대기 중이던 요청을 중단한 상태(다시 보내기 버튼)
     const queued = await handlers.sendMessage({ roomId, text: '@claude 이 내용도 문서에 넣어줘' });

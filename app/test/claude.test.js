@@ -162,11 +162,15 @@ test('끼워 넣기: 글을 넣고 result 가 먼저 와도 아직 안 읽힌 �
   const out = path.join(tmp, 'inject-out2.json');
   const { events } = await run('stream-ok.jsonl', {
     env: { FAKE_INJECT_OUT: out },
-    onInject: (inject) => assert.equal(inject('추가 글', 'u-1'), true),
+    onInject: (inject) => assert.equal(inject('추가 글', 'inject-7'), true),
   });
   assert.deepEqual(JSON.parse(fs.readFileSync(out, 'utf8')), ['추가 글']);
   assert.equal(events.filter((e) => e.type === 'result').length, 2); // 새 차례로 한 번 더 답했다
   assert.equal(events.filter((e) => e.type === 'user').length, 0);
+  // 읽은 순간을 알린다(uuid inject-<요청 id>) — 두 result 사이에 온다
+  const read = events.findIndex((e) => e.type === 'rooms_inject_read');
+  assert.deepEqual(events[read], { type: 'rooms_inject_read', injectId: 7 });
+  assert.ok(read > events.findIndex((e) => e.type === 'result'));
 });
 
 test('끼워 넣기: 첫 result 전에 읽힌 글은 result 한 번으로 끝난다', async () => {

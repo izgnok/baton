@@ -93,7 +93,13 @@ export function createQueue(db, {
     return r;
   }
 
-  // 끼워 넣는 중이던 요청을 대기로 되돌린다(queued_at 은 그대로라 순서가 유지된다). roomId 가 없으면 모든 방
+  // 끼워 넣기를 못 한 요청을 대기로 되돌린다(queued_at 은 그대로라 순서가 유지된다). 부모 요청 표시(request_id)도 지운다
+  function backToQueue(id) {
+    db.prepare('UPDATE messages SET request_id = NULL WHERE id = ?').run(id);
+    setStatus(id, 'queued');
+  }
+
+  // 끼워 넣는 중이던 요청을 대기로 되돌린다. roomId 가 없으면 모든 방
   function revertInjecting(roomId) {
     const rows = roomId === undefined
       ? db.prepare("SELECT id FROM messages WHERE kind = 'claude_request' AND status = 'injecting'").all()
@@ -101,7 +107,7 @@ export function createQueue(db, {
     for (const r of rows) {
       clearTimeout(injectTimers.get(r.id));
       injectTimers.delete(r.id);
-      setStatus(r.id, 'queued');
+      backToQueue(r.id);
     }
   }
 
@@ -260,11 +266,13 @@ export function createQueue(db, {
       ).get(req.room_id);
       if (!running) throw new Error('NO_RUNNING');
       const { name } = db.prepare('SELECT name FROM users WHERE id = ?').get(userId);
+      // 끼워 넣은 요청은 request_id 에 부모(실행 중 요청)를 적는다 — 화면이 부모 상태를 따라 보이고 한 답으로 묶는다
+      db.prepare('UPDATE messages SET request_id = ? WHERE id = ?').run(running.id, requestId);
       setStatus(requestId, 'injecting'); // pump 가 다음 실행으로 집지 않게
       const timer = setTimeout(() => {
         injectTimers.delete(requestId);
         const cur = db.prepare('SELECT status FROM messages WHERE id = ?').get(requestId);
-        if (cur?.status === 'injecting') setStatus(requestId, 'queued');
+        if (cur?.status === 'injecting') backToQueue(requestId);
       }, injectTimeoutMs);
       timer.unref?.();
       injectTimers.set(requestId, timer);
@@ -278,7 +286,7 @@ export function createQueue(db, {
       if (!req || req.room_id !== running?.room_id) return;
       clearTimeout(injectTimers.get(injectId));
       injectTimers.delete(injectId);
-      setStatus(injectId, ok === true ? 'injected' : 'queued');
+      if (ok === true) setStatus(injectId, 'injected'); else backToQueue(injectId);
       pump(req.room_id);
     },
 
@@ -294,7 +302,7 @@ export function createQueue(db, {
         `UPDATE messages SET status = 'failed', error = 'SERVER_RESTART'
          WHERE kind = 'claude_request' AND status = 'running'`,
       ).run();
-      db.prepare("UPDATE messages SET status = 'queued' WHERE kind = 'claude_request' AND status = 'injecting'").run();
+      db.prepare("UPDATE messages SET status = 'queued', request_id = NULL WHERE kind = 'claude_request' AND status = 'injecting'").run();
       beats.clear();
     },
 

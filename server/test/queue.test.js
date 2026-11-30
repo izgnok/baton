@@ -348,16 +348,20 @@ test('inject: 대기 요청이 injecting 이 되고 실행 중 요청자에게 [
 });
 
 test('inject: 결과 ok 면 injected(다음 요청으로 실행되지 않음), 아니면 queued 로 순서 그대로 복귀', () => {
-  const { users: [a, b], room, env, q, status } = setup();
+  const { users: [a, b], room, env, q, status, db } = setup();
   const r1 = q.postMessage(a, room.id, '@claude 하나');
   const r2 = q.postMessage(b, room.id, '@claude 둘');
   const r3 = q.postMessage(b, room.id, '@claude 셋');
   q.inject(b, r3.id);
   q.injected(r1.id, r3.id, true);
   assert.deepEqual(status(r3.id), ['injected', null]);
+  const parentOf = (id) => db.prepare('SELECT request_id FROM messages WHERE id = ?').get(id).request_id;
+  assert.equal(parentOf(r3.id), r1.id); // 화면이 부모 상태를 따라 보이도록 부모를 적는다
   q.inject(b, r2.id);
+  assert.equal(parentOf(r2.id), r1.id);
   q.injected(r1.id, r2.id, false); // 늦음: 이미 stdin 이 닫힘
   assert.deepEqual(status(r2.id), ['queued', null]);
+  assert.equal(parentOf(r2.id), null); // 대기로 돌아오면 부모 표시도 지운다
   q.injected(r1.id, r2.id, true); // injecting 이 아니면 무시
   assert.deepEqual(status(r2.id), ['queued', null]);
   q.finish(r1.id, { transcriptVersion: 0 });
