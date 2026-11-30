@@ -4,6 +4,26 @@ import SwiftUI
 /// 입력칸 NSTextView. 포커스가 오가는 것을 알린다
 private final class FieldTextView: NSTextView {
     var onFocus: ((Bool) -> Void)?
+    var onPasteFiles: (([URL]) -> Void)?
+    var onPasteImage: ((Data) -> Void)?
+
+    /// ⌘V: Finder 에서 복사한 파일이나 클립보드 이미지(글이 없을 때)는 첨부로, 글은 기본 붙여넣기
+    override func paste(_ sender: Any?) {
+        let pb = NSPasteboard.general
+        if let urls = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL], !urls.isEmpty {
+            onPasteFiles?(urls)
+        } else if pb.string(forType: .string) == nil, let png = Self.clipboardPNG(pb) {
+            onPasteImage?(png)
+        } else {
+            super.paste(sender)
+        }
+    }
+
+    private static func clipboardPNG(_ pb: NSPasteboard) -> Data? {
+        if let d = pb.data(forType: .png) { return d }
+        guard let tiff = pb.data(forType: .tiff), let rep = NSBitmapImageRep(data: tiff) else { return nil }
+        return rep.representation(using: .png, properties: [:])
+    }
 
     override func becomeFirstResponder() -> Bool {
         let ok = super.becomeFirstResponder()
@@ -65,6 +85,8 @@ struct ComposerField: NSViewRepresentable {
         tv.textContainerInset = NSSize(width: Self.padX, height: ((Self.minHeight - layout.defaultLineHeight(for: Self.font)) / 2).rounded())
         tv.setAccessibilityLabel("메시지 입력")
         tv.onFocus = { [weak c = context.coordinator] on in c?.focusChanged(on) }
+        tv.onPasteFiles = { [weak c = context.coordinator] urls in c?.model.addFiles(urls) }
+        tv.onPasteImage = { [weak c = context.coordinator] png in c?.model.addImage(png) }
         context.coordinator.textView = tv
         // 창 폭이 바뀌어 줄바꿈이 달라지면 높이를 다시 잰다
         tv.postsFrameChangedNotifications = true

@@ -15,6 +15,7 @@ import { ensureWorktree, worktreePath } from './runner/worktree.js';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const b64 = (text) => Buffer.from(text).toString('base64');
+const PNG_1PX = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg=='; // 1x1 png
 
 const MD_FIND = [
   '결제 모듈에서 타임아웃을 처리하는 위치를 찾아봤어요.',
@@ -30,7 +31,7 @@ const MD_FIND = [
   '```',
 ].join('\n');
 const MD_DONE = [
-  '정리해서 `outputs/정리.md` 에 남겼어요. 재시도 정책도 같이 볼까요?',
+  '정리해서 @outputs/정리.md 에 남겼어요. 재시도 정책도 같이 볼까요?',
   '',
   '참고로 <img src=x onerror=alert(1)> 같은 태그는 실행되지 않고 글자로 보여요.',
 ].join('\n');
@@ -195,6 +196,9 @@ export async function startCapture(outDir) {
     await b.request(MSG.CHAT_SEND, { roomId, text: '결제 실패 원인부터 볼까요?' });
     await handlers.sendMessage({ roomId, text: '좋아요, 로그 먼저 확인해 봐요' });
     await c.request(MSG.CHAT_SEND, { roomId, text: '저는 재시도 쪽을 볼게요' });
+    // 첨부가 붙은 사람 메시지(남의 말·내 말). 파일은 아래 첫 실행 결과의 공유 파일 inputs/ 에 있다
+    await c.request(MSG.CHAT_SEND, { roomId, text: '실패 화면 캡처 올렸어요\n@inputs/실패-화면.png' });
+    await handlers.sendMessage({ roomId, text: '서버 로그도 같이 봐주세요\n@inputs/서버-로그.txt' });
     await sleep(50);
 
     // 레포는 방 도구(room.repo_set)로만 만들어진다: Claude 가 첫 요청에서 정한 것으로 한다(기준 브랜치만, 작업 브랜치는 뒤에서)
@@ -228,6 +232,8 @@ export async function startCapture(outDir) {
         // 방 컨텍스트 크기(머리줄)가 보이도록 마지막 답의 사용량을 넣는다
         transcript: `${JSON.stringify({ type: 'assistant', message: { model: 'claude-opus-5-5', usage: { input_tokens: 3, cache_read_input_tokens: 144500, output_tokens: 352 } } })}\n`,
         sharedChanges: [
+          { path: 'inputs/실패-화면.png', contentBase64: PNG_1PX },
+          { path: 'inputs/서버-로그.txt', contentBase64: b64('2026-11-30 14:05:09 ERROR payment timeout after 5000ms\n') },
           { path: 'memory/INDEX.md', contentBase64: b64('- [결제 타임아웃](timeout.md) — 기본 5초\n') },
           { path: 'outputs/정리.md', contentBase64: b64(MD_SUMMARY) },
           { path: 'outputs/report.html', contentBase64: b64(HTML_REPORT) },

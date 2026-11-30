@@ -3,6 +3,16 @@ import Observation
 
 /// 입력창 상태: 글·보낼 대상·자동완성. 글의 진짜 주인은 입력칸(NSTextView)이고,
 /// 모델이 글을 바꿀 때(고르기·보낸 뒤 비우기·캡처)만 pushSerial 을 올려 입력칸이 갈아 끼운다.
+/// 보내기 전에 입력창 위에 칩으로 보이는 첨부 하나
+struct Attachment: Identifiable, Equatable {
+    enum Source: Equatable { case file(URL), image(Data) }
+    let id = UUID()
+    let name: String
+    let source: Source
+    /// 공유 폴더에 올려 둔 경로(`inputs/a.png`). 올린 뒤 보내기가 실패해 다시 보낼 때 또 올리지 않는다
+    var uploaded: String?
+}
+
 @MainActor @Observable
 final class ComposerModel {
     enum Mode: String { case claude, human }
@@ -26,6 +36,9 @@ final class ComposerModel {
     var selected = 0
     private(set) var note: String?
     private(set) var sending = false
+    private(set) var attachments: [Attachment] = []
+    /// 파일을 끌어 입력창 위로 가져온 동안
+    var dropTargeted = false
 
     @ObservationIgnored private var trigger: Complete.Trigger?
     @ObservationIgnored private var seq = 0
@@ -44,6 +57,47 @@ final class ComposerModel {
     /// 입력칸 안내 글(점검표 4장)
     var placeholder: String {
         mode == .claude ? "Claude에게 보내기 (/ 명령, @ 파일)" : "사람끼리 대화 (Claude는 못 봐요)"
+    }
+
+    // MARK: 첨부
+
+    /// 파일을 첨부 목록에 넣는다. 폴더·20MB 넘는 파일은 토스트로 알리고 그 파일만 뺀다
+    func addFiles(_ urls: [URL]) {
+        for url in urls {
+            let v = try? url.resourceValues(forKeys: [.isDirectoryKey, .fileSizeKey])
+            if v?.isDirectory == true { app.toast(Format.errorText("NOT_A_FILE")); continue }
+            if (v?.fileSize ?? 0) > Complete.maxAttachBytes { app.toast(Complete.tooLargeText); continue }
+            attachments.append(Attachment(name: url.lastPathComponent, source: .file(url)))
+        }
+        focusSerial += 1
+    }
+
+    /// 클립보드 이미지(png)를 첨부 목록에 넣는다. 이름은 올릴 때 정해진다
+    func addImage(_ png: Data) {
+        guard png.count <= Complete.maxAttachBytes else { return app.toast(Complete.tooLargeText) }
+        attachments.append(Attachment(name: "붙여넣은 이미지", source: .image(png)))
+    }
+
+    func removeAttachment(_ id: Attachment.ID) { attachments.removeAll { $0.id == id } }
+
+    func pickFiles() { addFiles(MacActions.pickFiles()) }
+
+    /// 아직 안 올린 첨부를 공유 폴더에 올리고 경로를 적어 둔다. 실패하면 false(코어가 토스트로 알린다)
+    private func upload(_ list: [Attachment]) async -> Bool {
+        let pending = list.filter { $0.uploaded == nil }
+        guard !pending.isEmpty else { return true }
+        let files: [JSON] = pending.map {
+            switch $0.source {
+            case .file(let url): .object(["path": .string(url.path)])
+            case .image(let data): .object(["base64": .string(data.base64EncodedString())])
+            }
+        }
+        guard let r = try? await room.req("attachFiles", ["files": .array(files)], timeout: .seconds(300)),
+              let paths = r["paths"]?.array?.compactMap(\.string), paths.count == pending.count else { return false }
+        for (a, path) in zip(pending, paths) {
+            if let i = attachments.firstIndex(where: { $0.id == a.id }) { attachments[i].uploaded = path }
+        }
+        return true
     }
 
     // MARK: 대상·모델
@@ -179,21 +233,28 @@ final class ComposerModel {
 
     func send() {
         let typed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !sending, !typed.isEmpty else { return }
+        guard !sending, !(typed.isEmpty && attachments.isEmpty) else { return }
         // [Claude] 상태의 일반 글은 @claude 를 붙여 보낸다. / 로 시작하는 글은 어느 상태든 Claude 에게 간다
-        let out = Complete.outgoing(typed, toClaude: mode == .claude)
-        if Complete.startsWithClaude(out) && app.claude?.loggedIn != true {
+        let toClaude = mode == .claude
+        if Complete.startsWithClaude(Complete.outgoing(typed, toClaude: toClaude)) && app.claude?.loggedIn != true {
             note = "Claude 로그인이 필요해요. 방 목록에서 로그인해 주세요"
             return
         }
         sending = true
+        let sendingList = attachments
         Task {
-            if let sent = try? await app.call("sendMessage", .object(["roomId": .number(Double(room.roomId)), "text": .string(out)])) {
-                room.didSend(sent)
-                text = ""
-                caret = 0
-                pushSerial += 1
-                close()
+            // 첨부를 먼저 올린다. 올리기 실패면 보내지 않는다
+            if await upload(sendingList) {
+                let paths = sendingList.compactMap { a in attachments.first { $0.id == a.id }?.uploaded }
+                let out = Complete.outgoing(Complete.withAttachments(typed, paths: paths), toClaude: toClaude)
+                if let sent = try? await app.call("sendMessage", .object(["roomId": .number(Double(room.roomId)), "text": .string(out)])) {
+                    room.didSend(sent)
+                    text = ""
+                    caret = 0
+                    attachments.removeAll { a in sendingList.contains { $0.id == a.id } }
+                    pushSerial += 1
+                    close()
+                }
             }
             sending = false
             focusSerial += 1

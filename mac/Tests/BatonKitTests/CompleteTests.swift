@@ -55,9 +55,9 @@ import Testing
     @Test func slashSuggestionsIncludeCompactFirst() {
         let skills = [Complete.Skill(name: "review", description: "변경한 코드를 검토해요", source: "plugin")]
         let all = Complete.slashSuggestions(skills: skills, query: "")
-        #expect(all.map(\.insert) == ["/compact", "/review"])
+        #expect(all.map(\.insert) == ["/compact", "/context", "/mcp", "/init", "/review"]) // 같은 이름 스킬이 기본 /review 를 대신함
         #expect(all[0].desc == "대화를 줄여요")
-        #expect(all[1].source == "plugin")
+        #expect(all[4].source == "plugin")
         #expect(Complete.slashSuggestions(skills: skills, query: "rev").map(\.name) == ["/review"])
         #expect(Complete.slashSuggestions(skills: skills, query: "q").isEmpty)
     }
@@ -122,6 +122,16 @@ import Testing
         #expect(!Complete.startsWithClaude("@claudette 안녕"))
         #expect(!Complete.startsWithClaude("안녕 @claude"))
         #expect(!Complete.startsWithClaude("   "))
+    }
+
+    @Test func outgoingWithAttachments() {
+        #expect(Complete.withAttachments("이거 봐줘", paths: ["inputs/a.png", "inputs/b-2.pdf"]) == "이거 봐줘\n@inputs/a.png\n@inputs/b-2.pdf")
+        #expect(Complete.withAttachments("", paths: ["inputs/a.png"]) == "@inputs/a.png") // 글 없이 파일만
+        #expect(Complete.withAttachments("글만", paths: []) == "글만")
+        // Claude 에게 보낼 때: 앞에 @claude, 파일 줄은 글 끝에 그대로
+        #expect(Complete.outgoing(Complete.withAttachments("이거 봐줘", paths: ["inputs/a.png"]), toClaude: true) == "@claude 이거 봐줘\n@inputs/a.png")
+        #expect(Complete.outgoing(Complete.withAttachments("점심", paths: ["inputs/a.png"]), toClaude: false) == "점심\n@inputs/a.png")
+        #expect(Complete.maxAttachBytes == 20 * 1024 * 1024)
     }
 
     @Test func outgoingText() {

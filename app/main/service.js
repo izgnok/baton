@@ -15,6 +15,7 @@ import { cloneRepo as gitClone, preflight, checkRepo, safeDirName } from './runn
 import { runTurn } from './runner/turn.js';
 import { roomDirOf } from './runner/sync.js';
 import { createSharedSync } from './sharedSync.js';
+import { attachFiles } from './attach.js';
 import { safeJoin } from '@baton/shared/paths.js';
 import { worktreePath, removeWorktree, discardWorktree, listRepoFiles } from './runner/worktree.js';
 import { syncRepoCode } from './runner/codeSync.js';
@@ -571,6 +572,13 @@ export function createService({ emit, relaunch }) {
       } else fs.mkdirSync(dir, { recursive: true });
       if (!fs.existsSync(target)) throw new Error('NOT_FOUND');
       return { path: target, reveal: !!reveal };
+    },
+    // 파일을 공유 폴더 inputs/ 에 올리고 올린 경로를 돌려준다. 내 PC 사본은 이어서 받아 맞춘다
+    attachFiles: async ({ roomId, files }) => {
+      if (!client) throw new Error('NOT_LOGGED_IN');
+      const r = await attachFiles({ roomId, files, client });
+      await syncShared(roomId).catch((e) => console.error('공유 파일 받기 실패', e));
+      return r;
     },
     readShared: async ({ roomId, path: p }) => {
       if (!client) throw new Error('NOT_LOGGED_IN');

@@ -20,22 +20,22 @@ struct MarkdownView: View {
     private func blockView(_ block: MarkdownBlock) -> some View {
         switch block {
         case .heading(let level, let text):
-            Text(MarkdownStyle.apply(text, size: 15, weight: level <= 2 ? .bold : .semibold, color: Theme.text, sizeOverride: level == 1 ? 17 : 15))
+            Text(MarkdownStyle.apply(SharedMention.linked(text), size: 15, weight: level <= 2 ? .bold : .semibold, color: Theme.text, sizeOverride: level == 1 ? 17 : 15))
                 .lineSpacing(4)
         case .paragraph(let text):
-            Text(MarkdownStyle.apply(text, size: 15, weight: .regular, color: Theme.text)).lineSpacing(5)
+            Text(MarkdownStyle.apply(SharedMention.linked(text), size: 15, weight: .regular, color: Theme.text)).lineSpacing(5)
         case .listItem(let ordered, let index, let depth, let text):
             HStack(alignment: .firstTextBaseline, spacing: 4) {
                 Text(ordered ? "\(index)." : (depth == 0 ? "•" : "◦"))
                     .font(Fonts.font(15, .regular)).foregroundStyle(Theme.sub)
                     .frame(width: 24, alignment: .trailing)
-                Text(MarkdownStyle.apply(text, size: 15, weight: .regular, color: Theme.text)).lineSpacing(5)
+                Text(MarkdownStyle.apply(SharedMention.linked(text), size: 15, weight: .regular, color: Theme.text)).lineSpacing(5)
             }
             .padding(.leading, CGFloat(depth) * 24)
         case .quote(let text):
             HStack(alignment: .top, spacing: 12) {
                 Rectangle().fill(Theme.line).frame(width: 3)
-                Text(MarkdownStyle.apply(text, size: 15, weight: .regular, color: Theme.sub)).lineSpacing(5)
+                Text(MarkdownStyle.apply(SharedMention.linked(text), size: 15, weight: .regular, color: Theme.sub)).lineSpacing(5)
             }
             .fixedSize(horizontal: false, vertical: true)
         case .code(_, let text):
@@ -60,7 +60,7 @@ struct MarkdownView: View {
     }
 
     private func cell(_ text: AttributedString, bold: Bool) -> some View {
-        Text(MarkdownStyle.apply(text, size: 13, weight: bold ? .semibold : .regular, color: Theme.text))
+        Text(MarkdownStyle.apply(SharedMention.linked(text), size: 13, weight: bold ? .semibold : .regular, color: Theme.text))
             .padding(.horizontal, 12).padding(.vertical, 4)
             .frame(maxWidth: .infinity, alignment: .leading)
             .overlay(Rectangle().strokeBorder(Theme.line, lineWidth: 0.5))

@@ -27,6 +27,7 @@ export function buildSystemPrompt({ requesterName, memoryIndex, repos, readDirs 
     '방 공유 폴더는 ./shared 다. 실행이 끝나면 이 폴더가 다른 사람 PC 와 맞춰진다.',
     '방 메모리: ./shared/memory (목차 INDEX.md). 이 방에서 새로 알게 된 사실·결정은 여기에 md 로 남기고 INDEX.md 에 한 줄 추가한다.',
     '문서·HTML 같은 결과물: ./shared/outputs',
+    '사람이 첨부한 파일: ./shared/inputs',
     '',
   ];
 

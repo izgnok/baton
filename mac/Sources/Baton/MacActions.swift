@@ -12,6 +12,15 @@ enum MacActions {
         return p.runModal() == .OK ? p.url?.path : nil
     }
 
+    /// 첨부할 파일 고르기(여러 개)
+    static func pickFiles() -> [URL] {
+        let p = NSOpenPanel()
+        p.canChooseDirectories = false
+        p.canChooseFiles = true
+        p.allowsMultipleSelection = true
+        return p.runModal() == .OK ? p.urls : []
+    }
+
     static func open(_ path: String) {
         NSWorkspace.shared.open(URL(fileURLWithPath: path))
     }

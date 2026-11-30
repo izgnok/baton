@@ -12,7 +12,9 @@ struct Composer: View {
                 Text(note).typo(.ui).foregroundStyle(Theme.dangerText)
             }
             toolbar
+            if !cm.attachments.isEmpty { chips }
             HStack(alignment: .bottom, spacing: 8) {
+                attachButton
                 field
                 Button("보내기") { cm.send() }
                     .buttonStyle(.baton(.primary, .big))
@@ -33,7 +35,56 @@ struct Composer: View {
                     .offset(y: 8 - AutocompleteView.height(for: cm.items.count))
             }
         }
+        .onDrop(of: [.fileURL], isTargeted: Binding(get: { cm.dropTargeted }, set: { cm.dropTargeted = $0 })) { providers in
+            for p in providers {
+                _ = p.loadObject(ofClass: URL.self) { url, _ in
+                    guard let url else { return }
+                    Task { @MainActor in cm.addFiles([url]) }
+                }
+            }
+            return true
+        }
         .zIndex(1)
+    }
+
+    // MARK: 첨부: 칩 줄 · 📎 버튼
+
+    private var chips: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(cm.attachments) { a in
+                    HStack(spacing: 6) {
+                        Image(systemName: "paperclip").font(.system(size: 11)).foregroundStyle(Theme.sub)
+                        Text(a.name).typo(.caption).foregroundStyle(Theme.text)
+                            .lineLimit(1).truncationMode(.middle).frame(maxWidth: 220).help(a.name)
+                        Button { cm.removeAttachment(a.id) } label: {
+                            Image(systemName: "xmark").font(.system(size: 9, weight: .bold)).foregroundStyle(Theme.sub)
+                                .frame(width: 16, height: 16).contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(cm.sending)
+                        .help("빼기")
+                        .accessibilityLabel("\(a.name) 빼기")
+                    }
+                    .padding(.leading, 8).padding(.trailing, 4).frame(height: 24)
+                    .background(RoundedRectangle(cornerRadius: Theme.radius).fill(Theme.card))
+                }
+            }
+        }
+        .frame(height: 24)
+    }
+
+    private var attachButton: some View {
+        Button { cm.pickFiles() } label: {
+            Image(systemName: "paperclip").font(.system(size: 15)).foregroundStyle(Theme.sub)
+                .frame(width: 36, height: 36)
+                .background(RoundedRectangle(cornerRadius: Theme.radius).fill(Theme.card))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(cm.sending)
+        .help("파일 첨부 (여기에 끌어다 놓거나 ⌘V 로 이미지를 붙여넣어도 돼요)")
+        .accessibilityLabel("파일 첨부")
     }
 
     // MARK: 줄 1: 대상 · 모델 · 노력 · 방 기본과 다를 때 안내
@@ -92,7 +143,7 @@ struct Composer: View {
             .frame(maxWidth: .infinity) // 띄어쓰기 없는 긴 글이 창을 옆으로 밀지 않게
             .frame(height: cm.fieldHeight)
             .background(RoundedRectangle(cornerRadius: Theme.radius).fill(Theme.card))
-            .overlay(RoundedRectangle(cornerRadius: Theme.radius).strokeBorder(cm.focused ? Theme.accent : .clear, lineWidth: 2))
+            .overlay(RoundedRectangle(cornerRadius: Theme.radius).strokeBorder(cm.focused || cm.dropTargeted ? Theme.accent : .clear, lineWidth: 2))
             .overlay(alignment: .leading) {
                 if cm.text.isEmpty {
                     Text(cm.placeholder).typo(.body).foregroundStyle(Theme.sub)

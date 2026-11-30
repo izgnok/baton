@@ -37,7 +37,14 @@ public enum Complete {
 
     public static let sourceText = ["base": "기본", "user": "개인", "plugin": "플러그인", "project": "프로젝트", "member": "참여자", "shared": "공유", "repo": "레포"]
     public static let maxItems = 8
-    public static let baseCommands = [Skill(name: "compact", description: "대화를 줄여요", source: "base")]
+    /// claude -p 에서 실제로 동작하는 기본 명령만(/skills·/help·/memory·/status 는 이 실행 방식에서 안 됨)
+    public static let baseCommands = [
+        Skill(name: "compact", description: "대화를 줄여요", source: "base"),
+        Skill(name: "context", description: "컨텍스트를 얼마나 쓰는지 봐요", source: "base"),
+        Skill(name: "mcp", description: "연결된 도구 목록을 봐요", source: "base"),
+        Skill(name: "review", description: "바뀐 코드를 검토해요", source: "base"),
+        Skill(name: "init", description: "레포 안내 파일(CLAUDE.md)을 만들어요", source: "base"),
+    ]
 
     /// 스킬·명령 한 개(listSkills 결과 한 줄)
     public struct Skill: Sendable, Equatable {
@@ -118,7 +125,9 @@ public enum Complete {
 
     /// `/` 후보: 기본 명령 + 스킬을 거르고 최대 8개
     public static func slashSuggestions(skills: [Skill], query: String) -> [Suggestion] {
-        rankByQuery(baseCommands + skills, query: query, name: \.name, desc: \.description)
+        // 같은 이름의 스킬이 있으면 기본 명령 대신 스킬을 보인다(같은 줄이 두 번 나오지 않게)
+        let base = baseCommands.filter { b in !skills.contains { $0.name == b.name } }
+        return rankByQuery(base + skills, query: query, name: \.name, desc: \.description)
             .prefix(maxItems)
             .map { Suggestion(insert: "/\($0.name)", name: "/\($0.name)", desc: $0.description, source: $0.source) }
     }
@@ -155,5 +164,14 @@ public enum Complete {
     /// [Claude] 상태의 일반 글은 `@claude ` 를 붙여 보낸다. / 로 시작하는 글은 어느 상태든 Claude 에게 간다
     public static func outgoing(_ typed: String, toClaude: Bool) -> String {
         toClaude && !startsWithClaude(typed) ? "@claude \(typed)" : typed
+    }
+
+    /// 첨부 파일 한 개의 크기 상한(20MB)
+    public static let maxAttachBytes = 20 * 1024 * 1024
+    public static let tooLargeText = "파일이 너무 커요(20MB 까지)"
+
+    /// 글 끝에 줄을 바꿔 `@inputs/<이름>` 을 파일마다 한 줄씩 붙인다(글이 없으면 그 줄들만)
+    public static func withAttachments(_ typed: String, paths: [String]) -> String {
+        ([typed].filter { !$0.isEmpty } + paths.map { "@\($0)" }).joined(separator: "\n")
     }
 }

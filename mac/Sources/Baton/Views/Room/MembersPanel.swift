@@ -171,7 +171,12 @@ struct MembersPanel: View {
 
     private var settingsCard: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("방 설정").typo(.uiStrong).foregroundStyle(Theme.text)
+            HStack {
+                Text("방 설정").typo(.uiStrong).foregroundStyle(Theme.text)
+                Spacer(minLength: 8)
+                Button("방 삭제") { sheet = .delete }
+                    .buttonStyle(TextButtonStyle(color: Theme.dangerText))
+            }
             Toggle(isOn: Binding(get: { model.isPublic }, set: { setPublic($0) })) {
                 Text("공개 방").typo(.ui).foregroundStyle(Theme.text)
             }
@@ -186,8 +191,6 @@ struct MembersPanel: View {
                 Button("방 이름 바꾸기") { sheet = .rename }
                     .buttonStyle(.baton(.onCard, .small))
             }
-            Button("방 삭제") { sheet = .delete }
-                .buttonStyle(.baton(.onCardDanger, .small))
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .card(padding: 12)

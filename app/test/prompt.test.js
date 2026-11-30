@@ -19,6 +19,7 @@ test('안내문: 레포 없음이어도 레포 정하기 규칙이 있다, 목�
   assert.ok(none.includes('[연결된 레포] 없음') && none.endsWith('[방 메모리 목차]\n- m'));
   assert.ok(none.includes('room_set_repo') && none.includes('그 레포가 방에 없거나 기준 브랜치가 정해져 있지 않을 때만'));
   assert.ok(!none.includes('[이 PC 의 레포 목록'));
+  assert.ok(none.includes('사람이 첨부한 파일: ./shared/inputs'));
 
   const sys = buildSystemPrompt({
     requesterName: 'A', memoryIndex: '(아직 없음)', repos: [],

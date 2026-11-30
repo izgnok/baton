@@ -32,6 +32,16 @@ struct ChatItemView: View {
     let model: RoomModel
 
     var body: some View {
+        content
+            // 공유 파일 링크는 미리보기 창으로, 그 밖의 링크는 기본대로 연다
+            .environment(\.openURL, OpenURLAction { url in
+                guard let path = SharedMention.path(from: url) else { return .systemAction }
+                model.openPreview(path)
+                return .handled
+            })
+    }
+
+    @ViewBuilder private var content: some View {
         switch item {
         case .human(let m, let continuing):
             HumanMessageView(model: model, m: m, continuing: continuing, isRequest: false)
@@ -68,8 +78,18 @@ struct HumanMessageView: View {
 
     private var bubbleLimit: CGFloat { max(240, chatWidth * 0.78 - 90) }
 
+    /// 본문 안의 `@inputs/…` 같은 공유 파일 언급은 밑줄 링크로(내 상자는 진녹 바탕이라 글자색 그대로)
+    private var bodyText: AttributedString {
+        var a = SharedMention.linked(AttributedString(m.body))
+        for run in a.runs where run.link != nil {
+            a[run.range].foregroundColor = mine ? Theme.onMine : Theme.accentText
+            a[run.range].underlineStyle = .single
+        }
+        return a
+    }
+
     private var bubbleText: some View {
-        Text(m.body)
+        Text(bodyText)
             .font(Typo.body.font).lineSpacing(5)
             .foregroundStyle(mine ? Theme.onMine : Theme.text)
             .textSelection(.enabled)
