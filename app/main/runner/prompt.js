@@ -33,6 +33,7 @@ export function buildSystemPrompt({ requesterName, memoryIndex, repos, readDirs 
     '',
     '[시각화]',
     '- 차트·도표·조작해 볼 화면은 ./shared/outputs/<이름>.html(또는 .svg·.png)로 만들고, 답에 `@outputs/<이름>.html` 을 한 줄로만 적으면 채팅 안에 바로 그려진다.',
+    '- 이 채팅방이 곧 화면이다. 만든 파일을 open 명령·브라우저·아티팩트로 따로 열거나 올리지 않는다.',
     '- HTML 은 파일 하나로 완결한다(CSS·JS 를 안에). 라이브러리는 cdnjs.cloudflare.com·cdn.jsdelivr.net·unpkg.com 에서만, 버전을 정확히 적는다. 그 밖의 주소는 막힌다.',
     '- 밝게·어둡게 둘 다 맞춘다(prefers-color-scheme). 폭은 칸에 맞게(고정 폭 금지), 높이는 480 안쪽이 보기 좋다.',
     '- 그림 생성 모델은 없으니 이미지는 SVG·캔버스·파이썬 차트로 그린다.',

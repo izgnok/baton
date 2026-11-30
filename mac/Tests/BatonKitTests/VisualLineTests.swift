@@ -14,4 +14,12 @@ import Testing
         #expect(VisualLine.match("@shared/outputs/c.html")?.path == "outputs/c.html")
         #expect(VisualLine.match("@shared/outputs/c.html")?.kind == .html)
     }
+
+    @Test func writtenFileBecomesCard() {
+        #expect(VisualLine.written("/Users/a/.baton/9/shared/outputs/kanban.html")! == ("outputs/kanban.html", .html))
+        #expect(VisualLine.written("/Users/a/.baton/9/shared/outputs/차트/a.PNG")! == ("outputs/차트/a.PNG", .image))
+        #expect(VisualLine.written("/Users/a/.baton/9/shared/outputs/정리.md") == nil)
+        #expect(VisualLine.written("/Users/a/.baton/9/shared/inputs/a.png") == nil)
+        #expect(VisualLine.written("/Users/a/repos/x/outputs/a.html") == nil)
+    }
 }

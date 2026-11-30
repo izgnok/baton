@@ -244,6 +244,7 @@ struct ClaudePartView: View {
         case .thinking(let key, let text, let seconds): ThinkingLineView(model: model, key: key, text: text, seconds: seconds)
         case .agent(let key, let title, let running, let parts): AgentCardView(model: model, key: key, title: title, running: running, parts: parts)
         case .error(let text): Text(text).typo(.ui).foregroundStyle(Theme.dangerText)
+        case .visual(_, let path, let kind): VisualCard(room: model, path: path, kind: kind)
         case .notice(_, let text, let warn):
             HStack(spacing: 6) {
                 Image(systemName: warn ? "exclamationmark.triangle" : "arrow.triangle.branch").font(.system(size: 12, weight: .semibold))

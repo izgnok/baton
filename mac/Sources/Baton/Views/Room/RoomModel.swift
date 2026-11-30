@@ -14,10 +14,12 @@ indirect enum ClaudePart: Equatable {
     case error(String)
     /// 공지 한 줄. 레포를 정했다(rooms_repo_set)·공유하지 못했다(rooms_code_too_big, warn)
     case notice(key: String, text: String, warn: Bool)
+    /// 답 안 시각화 카드(`@outputs/…` 줄이 없어도 이 답에서 outputs 에 쓴 html·이미지)
+    case visual(key: String, path: String, kind: VisualKind)
 
     var id: String {
         switch self {
-        case .text(let k, _), .tool(let k, _, _, _), .thinking(let k, _, _), .agent(let k, _, _, _), .notice(let k, _, _): k
+        case .text(let k, _), .tool(let k, _, _, _), .thinking(let k, _, _), .agent(let k, _, _, _), .notice(let k, _, _), .visual(let k, _, _): k
         case .error(let s): "error:\(s)"
         }
     }
@@ -563,7 +565,9 @@ final class RoomModel {
         var out: [(anchor: Int, item: ChatItem)] = []
         for k in anchors.indices {
             let last = k == anchors.count - 1
-            let parts = render(grouped.top.filter { $0.seg == k })
+            var parts = render(grouped.top.filter { $0.seg == k })
+            // 끝난 답에는, 이 답에서 outputs 에 쓴 시각화 파일 중 글에 `@outputs/…` 줄로 안 적은 것을 카드로 붙인다
+            if last && !running { parts += Self.writtenVisuals(events.flatMap(\.parts), shown: parts, requestId: req.id) }
             var progress: ProgressLine?
             if last && running {
                 let step = RunProgress.step(events.indices.filter { segOf[$0] == k }.flatMap { events[$0].run })
@@ -572,6 +576,20 @@ final class RoomModel {
             let segCards = last ? cards : []
             if parts.isEmpty && segCards.isEmpty && progress == nil { continue }
             out.append((anchors[k], .claude(requestId: req.id, seg: k, model: model, parts: parts, cards: segCards, progress: progress)))
+        }
+        return out
+    }
+
+    /// 도구 줄 중 Write 로 outputs 에 쓴 시각화 파일(중복·이미 카드로 그린 것 제외)
+    private static func writtenVisuals(_ all: [ClaudePart], shown: [ClaudePart], requestId: Int) -> [ClaudePart] {
+        var seen = Set<String>()
+        for case .text(_, let blocks) in shown {
+            for case .paragraph(let t) in blocks { if let v = VisualLine.match(String(t.characters)) { seen.insert(v.path) } }
+        }
+        var out: [ClaudePart] = []
+        for case .tool(_, _, let name, let input) in all where name == "Write" {
+            guard let fp = input["file_path"]?.string, let v = VisualLine.written(fp), seen.insert(v.path).inserted else { continue }
+            out.append(.visual(key: "vis:\(requestId):\(v.path)", path: v.path, kind: v.kind))
         }
         return out
     }
