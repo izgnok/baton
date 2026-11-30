@@ -82,8 +82,8 @@ CREATE TABLE room_places (
 |---|---|
 | `room.list` 응답 확장 | 방마다 `pinned`·`categoryId`·`position`·`lastActivityAt`(마지막 메시지 시각, 없으면 만든 시각) + 최상위 `categories: [{id, name, position, collapsed}]` |
 | `category.create {name}` | 맨 아래에 만든다 |
-| `category.update {id, name?, collapsed?, position?}` | 이름·접힘·순서 |
-| `category.delete {id}` | 안의 방은 분류 안 됨(`ON DELETE SET NULL`) |
+| `category.update {categoryId, name?, collapsed?, position?}` | 이름·접힘·순서(`id` 는 요청 번호라 대상은 `categoryId`) |
+| `category.delete {categoryId}` | 안의 방은 분류 안 됨(`ON DELETE SET NULL`) |
 | `room.place {roomId, pinned, categoryId, position}` | 방 하나의 자리. 남의 카테고리 id 면 `NOT_FOUND` |
 | `places.changed` (알림) | 바꾼 사람의 **다른 연결에만** 보낸다 → 그 맥이 `room.list` 를 다시 부른다 |
 

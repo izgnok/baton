@@ -9,6 +9,13 @@ const CODE = /^[A-Z][A-Z0-9_]*$/;
 const SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const bad = () => new Error('INVALID_INPUT');
 
+// 정수 입력만 받는다
+function int(v) {
+  const n = Number(v);
+  if (!Number.isInteger(n)) throw bad();
+  return n;
+}
+
 // 이름 목록: 문자열만, 최대 20개·각 100자로 자른다
 function names(v) {
   if (!Array.isArray(v) || !v.every((x) => typeof x === 'string')) throw bad();
@@ -29,11 +36,18 @@ export function attachWs(server, { db, files }) {
     if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(payload));
   };
   const sendUser = (userId, payload) => (conns.get(userId) ?? []).forEach((ws) => sendWs(ws, payload));
+  // 요청한 연결(except)을 뺀, 같은 사람의 다른 연결에만 보낸다
+  const sendUserExcept = (userId, except, payload) => (conns.get(userId) ?? []).forEach((ws) => ws !== except && sendWs(ws, payload));
   const memberIds = (roomId) => db.prepare('SELECT user_id FROM room_members WHERE room_id = ?')
     .all(roomId).map((r) => r.user_id);
   const broadcast = (roomId, payload) => memberIds(roomId).forEach((u) => sendUser(u, payload));
   // 공개 방 목록이 바뀐 순간: 연결된 모두가 목록을 다시 불러온다
   const roomsChanged = () => conns.forEach((list) => list.forEach((ws) => sendWs(ws, { type: MSG.ROOMS_CHANGED })));
+  // 배치를 바꾼 사람의 다른 연결이 목록을 다시 읽게 한다. 결과(value)는 그대로 돌려준다
+  const placesChanged = (userId, ws, value) => {
+    sendUserExcept(userId, ws, { type: MSG.PLACES_CHANGED });
+    return value;
+  };
   const isPublic = (roomId) => db.prepare('SELECT is_public FROM rooms WHERE id = ?').get(roomId)?.is_public !== 0;
 
   const queue = createQueue(db, {
@@ -78,7 +92,21 @@ export function attachWs(server, { db, files }) {
   }
 
   const handlers = {
-    [MSG.ROOM_LIST]: (u) => ({ rooms: R.listRooms(db, u), publicRooms: R.listPublicRooms(db, u) }),
+    [MSG.ROOM_LIST]: (u) => ({ rooms: R.listRooms(db, u), publicRooms: R.listPublicRooms(db, u), categories: R.listCategories(db, u) }),
+    [MSG.CATEGORY_CREATE]: (u, m, ws) => placesChanged(u, ws, R.createCategory(db, u, { name: m.name })),
+    [MSG.CATEGORY_UPDATE]: (u, m, ws) => placesChanged(u, ws, R.updateCategory(db, u, int(m.categoryId), {
+      name: m.name, collapsed: m.collapsed, position: m.position === undefined ? undefined : Number(m.position),
+    })),
+    [MSG.CATEGORY_DELETE]: (u, m, ws) => {
+      R.deleteCategory(db, u, int(m.categoryId));
+      placesChanged(u, ws);
+    },
+    [MSG.ROOM_PLACE]: (u, m, ws) => {
+      R.placeRoom(db, u, int(m.roomId), {
+        pinned: m.pinned, categoryId: m.categoryId === null ? null : int(m.categoryId), position: Number(m.position),
+      });
+      placesChanged(u, ws);
+    },
     [MSG.ROOM_CREATE]: (u, m) => {
       const room = R.createRoom(db, u, { name: m.name });
       roomsChanged();
@@ -271,7 +299,7 @@ export function attachWs(server, { db, files }) {
       try {
         const handler = handlers[m.type];
         if (!handler) throw bad();
-        reply(true, { data: handler(ws.userId, m) ?? null });
+        reply(true, { data: handler(ws.userId, m, ws) ?? null });
       } catch (e) {
         let error = e.message;
         if (!CODE.test(error)) {

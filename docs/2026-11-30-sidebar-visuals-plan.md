@@ -115,7 +115,7 @@
 
 **Interfaces:**
 - Consumes: Task 2 메시지, Task 3 `SidebarLayout`.
-- 코어 처리기 이름(맥 `app.call`): `listRooms`(기존, 응답에 `categories`), `createCategory {name}`, `updateCategory {id, name?, collapsed?, position?}`, `deleteCategory {id}`, `placeRoom {roomId, pinned, categoryId, position}`.
+- 코어 처리기 이름(맥 `app.call`): `listRooms`(기존, 응답에 `categories`), `createCategory {name}`, `updateCategory {id, name?, collapsed?, position?}`, `deleteCategory {id}`(코어가 서버로 보낼 때 `categoryId: id` 로 바꾼다 — 서버 메시지의 `id` 는 요청 번호), `placeRoom {roomId, pinned, categoryId, position}`.
 - `AppModel.sidebarOpen: Bool` — `UserDefaults` 키 `sidebarOpen`(기본 true). 메뉴는 `BatonApp.commands` 에 `CommandGroup(after: .sidebar) { Button("사이드바 보기·숨기기") { app.sidebarOpen.toggle() }.keyboardShortcut("\\", modifiers: .command) }`.
 - 배치: `ContentView` 의 `.rooms`·`.room` 는 `HStack(spacing: 0) { if app.sidebarOpen { Sidebar(app:).frame(width: 260); 구분선 }; 오른쪽 }`. `.rooms` 오른쪽 = `HomeView`.
 

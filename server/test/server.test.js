@@ -982,3 +982,34 @@ test('room.fork: 레포 브랜치 3개·코드 상태·조각 체인(행·파일
   assert.deepEqual(Buffer.from(await (await get(`${base}/2`, b.token)).arrayBuffer()), bin2);
   await Promise.all([A.close(), B.close()]);
 });
+
+test('고정·카테고리: 같은 사람 다른 연결에만 places.changed, 남에겐 안 감, room.list 에 categories', async () => {
+  const a = await signup('place-a');
+  const b = await signup('place-b');
+  const A1 = await login(a.token);
+  const A2 = await login(a.token);
+  const B = await login(b.token);
+  const isPlaces = (m) => m.type === MSG.PLACES_CHANGED;
+  const room = await A1.ok(MSG.ROOM_CREATE, { name: '배치 방' });
+
+  const p1 = A2.next(isPlaces);
+  const cat = await A1.ok(MSG.CATEGORY_CREATE, { name: '채용' });
+  await timeout(p1);
+  const p2 = A2.next(isPlaces);
+  await A1.ok(MSG.ROOM_PLACE, { roomId: room.id, pinned: false, categoryId: cat.id, position: 1 });
+  await timeout(p2);
+  await new Promise((r) => setTimeout(r, 100)); // 요청한 연결·남에게는 안 온다
+  assert.equal(A1.pushes.some(isPlaces), false);
+  assert.equal(B.pushes.some(isPlaces), false);
+
+  const listA = await A2.ok(MSG.ROOM_LIST);
+  assert.equal(listA.categories[0].name, '채용');
+  assert.equal(listA.rooms.find((r) => r.id === room.id).categoryId, cat.id);
+  assert.deepEqual((await B.ok(MSG.ROOM_LIST)).categories, []);
+  // 남의 카테고리 id·정수 아님은 거절
+  assert.equal((await B.req(MSG.CATEGORY_DELETE, { categoryId: cat.id })).error, 'NOT_FOUND');
+  assert.equal((await A1.req(MSG.CATEGORY_UPDATE, { categoryId: 'x' })).error, 'INVALID_INPUT');
+  await A1.close();
+  await A2.close();
+  await B.close();
+});

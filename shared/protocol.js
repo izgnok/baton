@@ -36,6 +36,11 @@ export const MSG = Object.freeze({
   SHARED_CHANGED: 'shared.changed', // 공유 파일이 바뀌었다는 알림
   ROOM_REPO_SET: 'room.repo_set', // 실행 중 Claude 의 방 도구: 레포 추가·기준/작업 브랜치 변경
   ROOM_REPO_REMOVE: 'room.repo_remove', // 실행 중 Claude 의 방 도구: 레포 빼기
+  CATEGORY_CREATE: 'category.create', // 내 방 목록의 카테고리 만들기
+  CATEGORY_UPDATE: 'category.update', // 카테고리 이름·접힘·순서(대상은 categoryId — id 는 요청 번호)
+  CATEGORY_DELETE: 'category.delete', // 카테고리 지우기(안의 방은 분류 안 됨)
+  ROOM_PLACE: 'room.place', // 내 목록에서 방의 고정·카테고리·순서
+  PLACES_CHANGED: 'places.changed', // 내 다른 연결에서 목록 배치를 바꿨다는 알림
   CODE_CHANGED: 'code.changed', // 레포의 공유 사본(코드 상태)이 바뀌었다는 알림
 });
 
