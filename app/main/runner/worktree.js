@@ -55,8 +55,9 @@ export async function ensureWorktree({ sourcePath, worktreePath: wt, branch }) {
   await assertBranch(branch);
   try {
     await fetchBranch(sourcePath, branch);
-  } catch {
+  } catch (e) {
     const heads = await git(['-C', sourcePath, 'ls-remote', '--heads', 'origin', `refs/heads/${branch}`]).catch(() => null);
+    if (heads !== '') console.error(`원격에서 받기 실패: ${sourcePath} ${branch}\n${e.message}`); // 인증·네트워크 원인은 이 stderr 로만 알 수 있다
     throw new Error(heads === '' ? 'BRANCH_NOT_ON_REMOTE' : 'FETCH_FAILED');
   }
   if (await isWorktree(wt)) return { created: false };
