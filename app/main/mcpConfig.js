@@ -35,19 +35,33 @@ export function parseMcpList(text) {
  * @param {{cwd: string, claudeBin?: string, run?: Function}} p
  */
 export async function listMcp({ cwd, claudeBin = process.env.CLAUDE_BIN || 'claude', run } = {}) {
+  const { stdout } = await runMcp(['mcp', 'list'], { cwd, claudeBin, run, timeout: 60000 });
+  return parseMcpList(stdout);
+}
+
+/**
+ * 방 작업 폴더에서 `claude mcp login <이름>` 을 돌린다. 브라우저가 열려 인증한다(claude.ai 커넥터는 claude.ai 인증 화면을 열고 바로 끝난다)
+ * @param {{cwd: string, name: string, claudeBin?: string, run?: Function}} p
+ */
+export async function loginMcp({ cwd, name, claudeBin = process.env.CLAUDE_BIN || 'claude', run } = {}) {
+  if (typeof name !== 'string' || !name || name.startsWith('-')) throw new Error('INVALID_INPUT'); // 옵션으로 읽히지 않게
+  await runMcp(['mcp', 'login', name], { cwd, claudeBin, run, timeout: 300000 }); // 브라우저 인증을 기다리는 서버도 있어 넉넉히
+}
+
+// claude 를 API 키 없이, 입력을 바로 닫고 실행한다(열어 두면 몇 초 더 기다린다)
+async function runMcp(args, { cwd, claudeBin, run, timeout }) {
   const env = { ...process.env };
   delete env.ANTHROPIC_API_KEY;
   delete env.ANTHROPIC_AUTH_TOKEN;
-  const exec = run ?? (async (bin, args, opts) => {
+  const exec = run ?? (async (bin, a, opts) => {
     const { execFile } = await import('node:child_process');
     const { promisify } = await import('node:util');
-    const p = promisify(execFile)(bin, args, opts);
+    const p = promisify(execFile)(bin, a, opts);
     p.child.stdin?.end();
     return p;
   });
   fs.mkdirSync(cwd, { recursive: true });
-  const { stdout } = await exec(claudeBin, ['mcp', 'list'], { cwd, env, timeout: 60000 });
-  return parseMcpList(stdout);
+  return exec(claudeBin, args, { cwd, env, timeout });
 }
 
 /** Claude Code 설정 파일 경로. 테스트는 BATON_CLAUDE_JSON 으로 임시 파일을 준다 */

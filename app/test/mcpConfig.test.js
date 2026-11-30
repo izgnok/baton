@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { parseMcpList, listMcp, writeDisabledMcp, mcpGroupOf } from '../main/mcpConfig.js';
+import { parseMcpList, listMcp, loginMcp, writeDisabledMcp, mcpGroupOf } from '../main/mcpConfig.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const tmps = [];
@@ -43,6 +43,15 @@ test('listMcp: 폴더를 만들어 그 폴더에서 claude mcp list 를 돌리�
   const out = await listMcp({ cwd, claudeBin: 'cl', run: async (bin, args, opts) => { seen = { bin, args, cwd: opts.cwd, env: opts.env }; return { stdout: 'a: x - ✔ Connected\n' }; } });
   assert.deepEqual([seen.bin, seen.args, seen.cwd, fs.existsSync(cwd)], ['cl', ['mcp', 'list'], cwd, true]);
   assert.equal(out[0].name, 'a');
+});
+
+test('loginMcp: 그 폴더에서 claude mcp login <이름> 을 돌리고, - 로 시작하는 이름은 막는다', async () => {
+  const cwd = path.join(tmpDir(), 'room');
+  let seen;
+  await loginMcp({ cwd, name: 'claude.ai Slack', claudeBin: 'cl', run: async (bin, args, opts) => { seen = { bin, args, cwd: opts.cwd }; return { stdout: '' }; } });
+  assert.deepEqual(seen, { bin: 'cl', args: ['mcp', 'login', 'claude.ai Slack'], cwd });
+  await assert.rejects(loginMcp({ cwd, name: '--help', run: async () => ({}) }), /INVALID_INPUT/);
+  await assert.rejects(loginMcp({ cwd, name: '', run: async () => ({}) }), /INVALID_INPUT/);
 });
 
 function claudeJson(obj) {

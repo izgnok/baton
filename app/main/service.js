@@ -15,7 +15,7 @@ import { claudeAuthStatus, claudeLogin, claudeUpdate } from './claudeAuth.js';
 import { cloneRepo as gitClone, preflight, checkRepo, safeDirName } from './runner/preflight.js';
 import { runTurn } from './runner/turn.js';
 import { roomDirOf } from './runner/sync.js';
-import { listMcp, writeDisabledMcp } from './mcpConfig.js';
+import { listMcp, loginMcp, writeDisabledMcp } from './mcpConfig.js';
 import { createSharedSync } from './sharedSync.js';
 import { attachFiles } from './attach.js';
 import { safeJoin } from '@baton/shared/paths.js';
@@ -618,6 +618,8 @@ export function createService({ emit, relaunch }) {
       mcpCache.set(roomId, entry);
       return { ...entry, disabled: disabledMcpOf(config, roomId) };
     },
+    // 커넥터 로그인: 브라우저 인증을 연다. 끝나면 화면이 목록을 다시 읽는다
+    mcpLogin: ({ roomId, name }) => loginMcp({ cwd: roomDirOf(roomId), name }),
     setMcpEnabled: ({ roomId, name, enabled }) => {
       if (typeof name !== 'string' || !name || typeof enabled !== 'boolean') throw new Error('INVALID_INPUT');
       const next = setMcpEnabled(config, roomId, name, enabled);

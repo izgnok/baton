@@ -17,6 +17,8 @@ final class ToolsModel {
     var disabled: Set<String> = []
     var loading = false
     var failed = false
+    /// 로그인(브라우저 인증) 중인 커넥터 이름
+    var loggingIn: Set<String> = []
 
     init(room: RoomModel) { self.room = room }
 
@@ -33,6 +35,11 @@ final class ToolsModel {
     /// 팝오버를 열 때: 캐시를 먼저 보이고, 뒤에서 새로 읽는다
     func open() async {
         if let cached = try? await room.req("mcpCached", toast: false) { apply(cached) }
+        await refresh()
+    }
+
+    /// 목록을 새로 읽는다. claude 는 실행할 때마다 커넥터에 새로 붙으므로 이것이 곧 다시 연결 확인이다
+    func refresh() async {
         guard !loading else { return }
         loading = true
         failed = false
@@ -41,6 +48,15 @@ final class ToolsModel {
     }
 
     func enabled(_ name: String) -> Bool { !disabled.contains(name) }
+
+    /// 브라우저 인증을 연다. 계정(claude.ai) 커넥터는 인증 화면만 열고 바로 끝나므로, 브라우저에서 마친 뒤 ↻ 로 다시 읽는다
+    func login(_ s: Server) async {
+        loggingIn.insert(s.name)
+        defer { loggingIn.remove(s.name) }
+        guard (try? await room.req("mcpLogin", ["name": .string(s.name)], timeout: .seconds(310))) != nil else { return }
+        if s.group == "account" { room.app.toast("브라우저에서 로그인을 마치면 ↻ 를 눌러 주세요") }
+        await refresh()
+    }
 
     func set(_ name: String, enabled: Bool) {
         let before = disabled
@@ -82,6 +98,13 @@ struct ToolsPopover: View {
             Spacer(minLength: 8)
             if tools.loading {
                 ProgressView().controlSize(.small)
+            } else {
+                Button { Task { await tools.refresh() } } label: {
+                    Image(systemName: "arrow.clockwise").font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.sub)
+                        .frame(width: 24, height: 24).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("다시 확인(연결 상태를 새로 읽어요)")
             }
         }
         .padding(.horizontal, 16).padding(.vertical, 12)
@@ -131,7 +154,18 @@ struct ToolsPopover: View {
             Text(name).typo(.ui).foregroundStyle(on ? Theme.text : Theme.sub)
                 .lineLimit(1).truncationMode(.tail).help(s.name)
             Spacer(minLength: 4)
-            if !badge.isEmpty {
+            if tools.loggingIn.contains(s.name) {
+                Text("로그인 중…").typo(.caption).foregroundStyle(Theme.sub).lineLimit(1).fixedSize()
+            } else if on && s.status == "needsAuth" {
+                Button("로그인") { Task { await tools.login(s) } }
+                    .buttonStyle(TextButtonStyle(color: Theme.accentText))
+                    .help("브라우저에서 인증해요")
+            } else if on && s.status == "failed" {
+                Button("다시 연결") { Task { await tools.refresh() } }
+                    .buttonStyle(TextButtonStyle(color: Theme.dangerText))
+                    .disabled(tools.loading)
+                    .help("연결을 다시 확인해요")
+            } else if !badge.isEmpty {
                 Text(badge).typo(.caption).foregroundStyle(color(s.status, on)).lineLimit(1).fixedSize()
             }
             Toggle("", isOn: Binding(get: { tools.enabled(s.name) }, set: { tools.set(s.name, enabled: $0) }))
