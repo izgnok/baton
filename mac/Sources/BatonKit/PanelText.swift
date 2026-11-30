@@ -100,6 +100,12 @@ public enum PanelText {
         return "변경이 너무 커서 \(list)\(hasFinalConsonant(list) ? "을" : "를") 공유하지 못했어요 · push 해 주세요"
     }
 
+    /// 원격에서 최신을 받지 못해 이전 사본으로 실행했다는 안내(채팅 한 줄). 마지막 항목의 받침으로 조사를 고른다
+    public static func staleText(_ repos: [(name: String, branch: String)]) -> String {
+        let list = repos.map { "\($0.name) \($0.branch)" }.joined(separator: ", ")
+        return "\(list)\(hasFinalConsonant(list) ? "을" : "를") 원격에서 받지 못해 실행한 맥의 이전 사본으로 실행했어요"
+    }
+
     /// 한글 받침 여부. 한글이 아니면(영문·숫자 끝) 받침 없음으로 본다
     private static func hasFinalConsonant(_ word: String) -> Bool {
         guard let c = word.trimmingCharacters(in: .whitespaces).unicodeScalars.last?.value, (0xAC00...0xD7A3).contains(c) else { return false }

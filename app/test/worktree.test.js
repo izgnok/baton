@@ -98,6 +98,15 @@ test('ensureWorktree: 원격을 못 받으면 FETCH_FAILED', async () => {
   await assert.rejects(ensureWorktree(f.args()), { message: 'FETCH_FAILED' });
 });
 
+test('ensureWorktree: 원격을 못 받아도 사본이 이미 있으면 stale 로 그 사본을 쓴다(없는 브랜치는 그대로 BRANCH_NOT_ON_REMOTE)', async () => {
+  const f = fixture('s6');
+  await ensureWorktree(f.args());
+  const head = g(f.wt, 'rev-parse', 'HEAD');
+  g(f.source, 'remote', 'set-url', 'origin', path.join(tmp, 'nowhere.git'));
+  assert.deepEqual(await ensureWorktree(f.args()), { created: false, stale: true });
+  assert.equal(g(f.wt, 'rev-parse', 'HEAD'), head);
+});
+
 test('discardWorktree: 고친 게 있어도 지우고 등록도 정리한다. 다시 만들 수 있다', async () => {
   const f = fixture('d1');
   await ensureWorktree(f.args());

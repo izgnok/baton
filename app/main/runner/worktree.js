@@ -48,7 +48,8 @@ async function isWorktree(dir) {
 /**
  * 원본에서 origin/<branch> 를 받고, 사본(작업 폴더)이 없으면 그 커밋에서 detached 로 만든다. 있으면 건드리지 않는다
  * (사본을 서버 상태로 맞추는 일은 codeSync 가 한다)
- * @returns {Promise<{created: boolean}>}
+ * 원격에서 받지 못해도 사본이 이미 있으면 그 사본을 쓰고 stale 로 알린다(없는 브랜치·사본 없음은 던진다)
+ * @returns {Promise<{created: boolean, stale?: true}>}
  * @throws BAD_BRANCH | BRANCH_NOT_ON_REMOTE | FETCH_FAILED | WORKTREE_FAILED
  */
 export async function ensureWorktree({ sourcePath, worktreePath: wt, branch }) {
@@ -58,7 +59,9 @@ export async function ensureWorktree({ sourcePath, worktreePath: wt, branch }) {
   } catch (e) {
     const heads = await git(['-C', sourcePath, 'ls-remote', '--heads', 'origin', `refs/heads/${branch}`]).catch(() => null);
     if (heads !== '') console.error(`원격에서 받기 실패: ${sourcePath} ${branch}\n${e.message}`); // 인증·네트워크 원인은 이 stderr 로만 알 수 있다
-    throw new Error(heads === '' ? 'BRANCH_NOT_ON_REMOTE' : 'FETCH_FAILED');
+    if (heads === '') throw new Error('BRANCH_NOT_ON_REMOTE');
+    if (await isWorktree(wt)) return { created: false, stale: true };
+    throw new Error('FETCH_FAILED');
   }
   if (await isWorktree(wt)) return { created: false };
   try {

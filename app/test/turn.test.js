@@ -599,3 +599,16 @@ test('beforeClaude 는 claude 실행 직전에 불리고, 던지면 실행 없�
     assert.ok(b.calls.some((c) => c.type === MSG.RUN_FAIL && c.payload.reason === 'MCP_CONFIG_FAILED'));
   } finally { run.cleanup(); }
 });
+
+test('원격에서 최신을 받지 못해도 사본이 있으면 rooms_fetch_stale 을 claude 실행 전에 보내고, 안내문에 표시하고, 실행은 성공한다', async () => {
+  const a = setup();
+  await ensureWorktree({ sourcePath: repo.local, worktreePath: repo.wt, branch: repo.branch });
+  fs.renameSync(repo.bare, `${repo.bare}.gone`); // 원격에 닿지 못하게(주소는 그대로라 점검은 통과)
+  const { result, rec } = await runDone(a, { FAKE_TRANSCRIPT: 'x' });
+  assert.deepEqual(result, { ok: true });
+  const stale = eventsOf(a, 'rooms_fetch_stale');
+  assert.deepEqual(stale.map((c) => c.payload.event.repos), [[{ name: 'r', branch: 'feature/ABC-9' }]]);
+  const first = a.calls.findIndex((c) => c.type === MSG.RUN_EVENT);
+  assert.equal(a.calls[first].payload.event.type, 'rooms_fetch_stale'); // claude 가 내는 이벤트보다 앞
+  assert.ok(argAfter(rec.argv, '--append-system-prompt').includes('(원격에서 최신을 받지 못해 이전 사본)'));
+});

@@ -64,6 +64,12 @@ import Testing
         #expect(PanelText.tooBigText(["결제"]) == "변경이 너무 커서 결제를 공유하지 못했어요 · push 해 주세요")
     }
 
+    @Test func staleTextParticle() {
+        #expect(PanelText.staleText([("insight", "release/15.7.0")]) == "insight release/15.7.0를 원격에서 받지 못해 실행한 맥의 이전 사본으로 실행했어요")
+        #expect(PanelText.staleText([("api", "develop"), ("결제", "main")]) == "api develop, 결제 main를 원격에서 받지 못해 실행한 맥의 이전 사본으로 실행했어요")
+        #expect(PanelText.staleText([("web", "브랜치")]) == "web 브랜치를 원격에서 받지 못해 실행한 맥의 이전 사본으로 실행했어요")
+    }
+
     @Test func sharedGroupsAndKind() {
         let g = PanelText.sharedGroups(["a.md", "outputs/b.md", "outputs/c.html", "notes/d.txt"])
         #expect(g.map(\.dir) == ["", "outputs", "notes"])

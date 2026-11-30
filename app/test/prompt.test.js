@@ -57,3 +57,15 @@ test('안내문: 브랜치를 옮기지 않고(U14), push 는 시킬 때만, 기
   assert.ok(sys.includes('선택 창 도구(AskUserQuestion) 대신 답글로 묻고'));
   assert.ok(!sys.includes('방이 따라') && !sys.includes('아직 원격에 없음') && !sys.includes('switch -c'));
 });
+
+test('안내문: 원격에서 최신을 받지 못한 레포 줄에만 이전 사본 표시', () => {
+  const sys = buildSystemPrompt({
+    requesterName: 'A', memoryIndex: '-',
+    repos: [
+      { name: 'api', baseBranch: 'develop', dir: 'repos/1-api', stale: true },
+      { name: 'web', baseBranch: 'main', dir: 'repos/2-web' },
+    ],
+  });
+  assert.ok(sys.includes('- api · 기준 develop / 사본 ./repos/1-api (원격에서 최신을 받지 못해 이전 사본)'));
+  assert.ok(sys.includes('- web · 기준 main / 사본 ./repos/2-web\n'));
+});

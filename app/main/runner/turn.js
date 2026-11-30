@@ -71,12 +71,18 @@ export async function runTurn({
     // 레포마다 방 전용 사본을 서버 코드 상태로 맞춘다. 충돌이면 실행하지 않는다
     const trees = repos.map((r) => ({ repo: r, source: paths[r.id], wt: worktreePath(roomId, r) }));
     const synced = {}; // repoId → 맞춘 서버 스냅샷
+    const stale = []; // 원격에서 최신을 받지 못한 레포
     for (const t of trees) {
       const r = await syncRepoCode({
         http, roomId, repo: t.repo, sourcePath: t.source, worktree: t.wt, lastApplied: lastApplied[t.repo.id] ?? null, tmpDir,
       });
       if (r.status === 'conflict') throw new Error('CODE_CONFLICT');
       synced[t.repo.id] = r.snapshot;
+      if (r.stale) stale.push(t.repo.id);
+    }
+    if (stale.length) {
+      const repos = trees.filter((t) => stale.includes(t.repo.id)).map((t) => ({ name: t.repo.name, branch: t.repo.baseBranch }));
+      await send(MSG.RUN_EVENT, { requestId, event: { type: 'rooms_fetch_stale', repos } }).catch(() => {});
     }
 
     const roomDir = roomDirOf(roomId);
@@ -88,7 +94,7 @@ export async function runTurn({
     const systemPrompt = buildSystemPrompt({
       requesterName: runStart.requesterName,
       memoryIndex: memoryIndexOf(roomDir),
-      repos: trees.map((t) => ({ name: t.repo.name, baseBranch: t.repo.baseBranch, workBranch: t.repo.workBranch, dir: path.relative(roomDir, t.wt) })),
+      repos: trees.map((t) => ({ name: t.repo.name, baseBranch: t.repo.baseBranch, workBranch: t.repo.workBranch, dir: path.relative(roomDir, t.wt), stale: stale.includes(t.repo.id) })),
       readDirs: readable,
       indexRepos: repoIndex.map((r) => ({ name: r.name, path: r.path })),
     });

@@ -89,6 +89,12 @@ struct ParsedEvent: Equatable {
         case "rooms_code_too_big":
             let names = (ev["repos"]?.array ?? []).compactMap(\.string)
             if !names.isEmpty { parts.append(.notice(key: "\(id):tb", text: PanelText.tooBigText(names), warn: true)) }
+        case "rooms_fetch_stale":
+            let items = (ev["repos"]?.array ?? []).compactMap { r -> (name: String, branch: String)? in
+                guard let n = r["name"]?.string, let b = r["branch"]?.string else { return nil }
+                return (n, b)
+            }
+            if !items.isEmpty { parts.append(.notice(key: "\(id):fs", text: PanelText.staleText(items), warn: true)) }
         case "rooms_code_changes":
             for r in ev["results"]?.array ?? [] {
                 let files = (r["files"]?.array ?? []).map { CodeResult.File(status: $0["status"]?.string ?? "", path: $0["path"]?.string ?? "") }

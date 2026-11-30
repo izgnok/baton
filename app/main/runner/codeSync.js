@@ -42,13 +42,14 @@ async function resetToBase(wt, base) {
  * @param {{http: {listCodeParts: Function, downloadCodePart: Function}, roomId: number,
  *   repo: {id: number, baseBranch: string, code: {snapshot: string}|null}, sourcePath: string, worktree: string,
  *   lastApplied?: string|null, tmpDir: string, background?: boolean}} p
- * @returns {Promise<{snapshot: string|null, status: 'ok'|'local_changes'|'conflict', merged?: true}>}
+ * @returns {Promise<{snapshot: string|null, status: 'ok'|'local_changes'|'conflict', merged?: true, stale?: true}>}
  *   snapshot: 이 맥 사본이 지금 맞춰진 서버 스냅샷(서버가 비어 있으면 null). conflict·local_changes(알림)는 바뀌지 않은 값
+ *   stale: 원격에서 최신을 받지 못해 이전 사본 그대로 쓴 경우
  * @throws BAD_BRANCH | BRANCH_NOT_ON_REMOTE | FETCH_FAILED | WORKTREE_FAILED | CODE_SYNC_FAILED
  */
 export async function syncRepoCode({ http, roomId, repo, sourcePath, worktree, lastApplied = null, tmpDir, background = false }) {
   const base = repo.baseBranch;
-  const { created } = await ensureWorktree({ sourcePath, worktreePath: worktree, branch: base });
+  const { created, stale: fetchStale } = await ensureWorktree({ sourcePath, worktreePath: worktree, branch: base });
   const last = created ? null : lastApplied; // 새로 만든 사본은 맞춰 둔 상태가 없다
   fs.mkdirSync(tmpDir, { recursive: true });
   const files = new Map(); // seq → 받은 파일
@@ -98,7 +99,7 @@ export async function syncRepoCode({ http, roomId, repo, sourcePath, worktree, l
     }
     if (!background && result.status === 'ok' && !await followBase(worktree, base)) result = { snapshot: result.snapshot, status: 'conflict' };
     await updateRoomRef({ sourcePath, roomId, repoId: repo.id, snapshot: result.snapshot });
-    return result;
+    return fetchStale ? { ...result, stale: true } : result;
   } finally {
     for (const f of files.values()) fs.rmSync(f, { force: true });
   }

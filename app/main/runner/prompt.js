@@ -15,7 +15,7 @@ const MAX_INDEX_REPOS = 100;
 /**
  * 방 안내문(--append-system-prompt). 경로는 방 폴더 기준 상대 경로이거나 이번 실행 PC 의 절대 경로다
  * @param {{requesterName: string, memoryIndex: string,
- *   repos: {name: string, baseBranch: string, workBranch?: string, dir: string}[],
+ *   repos: {name: string, baseBranch: string, workBranch?: string, dir: string, stale?: boolean}[],
  *   readDirs: string[], indexRepos: {name: string, path: string}[]}} p
  *   repos[].dir 은 공유 사본(방 작업 폴더)의 방 폴더 기준 상대 경로(`repos/1-name`)
  */
@@ -35,7 +35,7 @@ export function buildSystemPrompt({ requesterName, memoryIndex, repos, readDirs 
 
   if (repos.length) {
     L.push('[연결된 레포]');
-    for (const r of repos) L.push(`- ${r.name} · 기준 ${r.baseBranch}${r.workBranch ? ` → 작업 ${r.workBranch}` : ''} / 사본 ./${r.dir}`);
+    for (const r of repos) L.push(`- ${r.name} · 기준 ${r.baseBranch}${r.workBranch ? ` → 작업 ${r.workBranch}` : ''} / 사본 ./${r.dir}${r.stale ? ' (원격에서 최신을 받지 못해 이전 사본)' : ''}`);
     L.push(
       '사본은 방 멤버 모두에게 똑같이 맞춰지는 공유 사본이다(평소 detached HEAD). 코드 수정은 사본에서만 한다.',
       '사본에서 `git switch`·`git checkout -b` 등으로 브랜치를 옮기지 않는다. 브랜치를 바꿀 일은 사용자가 말하며, 그때만 room_set_repo 로 기준·작업 브랜치를 바꾼다. 기준 브랜치를 바꾸기 전에 사본에 push 안 한 변경이 있으면 먼저 알리고 확인받는다.',
