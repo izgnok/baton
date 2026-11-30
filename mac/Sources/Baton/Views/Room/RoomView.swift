@@ -37,7 +37,7 @@ struct RoomView: View {
         .sheet(isPresented: $forkOpen) {
             FormSheet(
                 title: "이 대화로 새 방 만들기", submitLabel: "새 방 만들기",
-                fields: [.init(id: "name", label: "새 방 이름", value: PanelText.forkDefaultName(model.roomName))],
+                fields: [.init(id: "name", label: "새 방 이름", value: PanelText.forkDefaultName(model.roomName, existing: Array(app.roomNames.values)))],
                 onSubmit: { v in
                     let room = try await model.req("forkRoom", ["name": .string(v["name"] ?? "")], toast: false)
                     app.toast("새 방을 만들었어요")

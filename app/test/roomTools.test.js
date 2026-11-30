@@ -86,14 +86,14 @@ test('room_set_repo: 새 레포 — requestId 포함, 원본 있으면 그 경�
   assert.deepEqual(calls.request, [[MSG.ROOM_REPO_SET, {
     requestId: 'req-1', remoteUrl: 'git@example.com:team/insight.git', baseBranch: 'release/1.0', workBranch: 'feature/X',
   }]]);
-  assert.equal(out, 'insight를 release/1.0에서 feature/X로 작업해요 (다음 요청부터 작업 폴더가 생겨요)');
+  assert.equal(out, 'insight를 release/1.0에서 feature/X로 작업해요 (지금 사본을 준비해요 · 다음 요청부터 바로 써요)');
 });
 
 test('room_set_repo: 새 레포, 원본 없으면 원격 주소로 확인하고 자동 받기 안내, 작업 브랜치 없음', async () => {
   const { tools, calls } = setup({ reply: (p) => repo({ ...p, name: '채용', workBranch: '' }) });
   const out = await tools('room_set_repo', { remoteUrl: 'git@example.com:team/hire.git', name: '채용', baseBranch: 'develop' });
   assert.deepEqual(calls.ls, [['git@example.com:team/hire.git', 'develop']]);
-  assert.equal(out, '채용을 develop 기준으로 작업해요 (다음 요청부터 작업 폴더가 생겨요) 이 맥에는 아직 없어 자동으로 받아요');
+  assert.equal(out, '채용을 develop 기준으로 작업해요 (지금 사본을 준비해요 · 다음 요청부터 바로 써요) 이 맥에는 아직 없어 자동으로 받아요');
   assert.equal(calls.request[0][1].workBranch, undefined);
 });
 

@@ -28,14 +28,14 @@ const isGitDir = (d) => fs.existsSync(path.join(d, '.git'));
  *   http: Parameters<typeof pullRoom>[0]['http'],
  *   askUser: (q: object) => Promise<'allow'|'deny'>, closeApproval?: (requestId: number) => void,
  *   lastApplied?: Record<string, string>, onCodeApplied?: (repoId: number, snapshot: string|null) => void,
- *   ensureSource?: (repo: object) => Promise<string>, onTool?: (name: string, input: object) => Promise<string>,
+ *   beforeSync?: () => Promise<unknown>, ensureSource?: (repo: object) => Promise<string>, onTool?: (name: string, input: object) => Promise<string>,
  *   readDirs?: string[], repoIndex?: {path: string, name: string, remoteUrl: string}[],
  *   model?: string, effort?: string, onRateLimit?: (ev: object) => void, onClaudeOutdated?: () => void,
  *   claudeBin?: string, heartbeatMs?: number, signal?: AbortSignal}} opts
  * @returns {Promise<{ok: boolean, error?: string}>}
  */
 export async function runTurn({
-  runStart, roomState, roomRepoPaths, client, http, askUser, closeApproval,
+  runStart, roomState, roomRepoPaths, client, http, askUser, closeApproval, beforeSync,
   lastApplied = {}, onCodeApplied, ensureSource, onTool, readDirs = [], repoIndex = [], model, effort, onRateLimit, onClaudeOutdated, claudeBin, heartbeatMs = 10000, signal,
 }) {
   const { requestId, roomId } = runStart;
@@ -49,6 +49,7 @@ export async function runTurn({
     const beat = () => send(MSG.RUN_HEARTBEAT, { requestId }).catch(() => {});
     beat();
     timer = setInterval(beat, heartbeatMs);
+    await beforeSync?.();
 
     // 시작 때 값을 고정한다(실행 중 방장이 바꿔도 이번 실행은 그대로)
     const repos = roomState.repos.map((r) => ({ ...r }));

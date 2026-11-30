@@ -193,6 +193,11 @@ export async function startCapture(outDir) {
     // 서브에이전트 안의 이벤트는 parent_tool_use_id 가 붙어 온다
     const inner = (parent, ev) => ({ ...ev, parent_tool_use_id: parent });
 
+    // 이전 기록이 더 있는 방(방을 열 때 500행만 불러온다): 맨 위 장면에 "이전 대화"가 보이도록 오래된 채팅을 먼저 쌓는다
+    const send = [(text) => handlers.sendMessage({ roomId, text }), (text) => b.request(MSG.CHAT_SEND, { roomId, text }), (text) => c.request(MSG.CHAT_SEND, { roomId, text })];
+    for (let i = 0; i < 600; i += 50) {
+      await Promise.all(Array.from({ length: 50 }, (_, j) => send[(i + j) % 3](`지난 논의 ${i + j + 1}번 메모`)));
+    }
     await b.request(MSG.CHAT_SEND, { roomId, text: '결제 실패 원인부터 볼까요?' });
     await handlers.sendMessage({ roomId, text: '좋아요, 로그 먼저 확인해 봐요' });
     await c.request(MSG.CHAT_SEND, { roomId, text: '저는 재시도 쪽을 볼게요' });
@@ -257,6 +262,11 @@ export async function startCapture(outDir) {
       // 작업 브랜치를 정한다(방 도구 room_set_repo 가 성공하면 채팅에 남는 한 줄)
       await b.request(MSG.ROOM_REPO_SET, { requestId, repoId: repo1.id, remoteUrl: origin, baseBranch: 'release/15.7.0', workBranch: 'feature/ABC-123' });
       await event(requestId, { type: 'rooms_repo_set', text: 'payment-api를 release/15.7.0에서 feature/ABC-123으로 작업해요' });
+      // 날것 이름이 읽기 쉬운 이름으로 보이는지(도구 찾기·레포 정하기)
+      await event(requestId, tool('rt1', 'ToolSearch', { query: 'select:AskUserQuestion' }));
+      await event(requestId, result('rt1', 'ok'));
+      await event(requestId, tool('rt2', 'mcp__rooms__room_set_repo', { remoteUrl: origin, name: 'payment-api', baseBranch: 'release/15.7.0', workBranch: 'feature/ABC-123' }));
+      await event(requestId, result('rt2', 'ok'));
       await event(requestId, thinking());
       await event(requestId, tool('r1', 'Agent', { description: '로그 확인', subagent_type: 'Explore', prompt: '결제 실패 로그를 확인해줘' }));
       await event(requestId, inner('r1', text('실패 로그를 확인하고 있어요.')));

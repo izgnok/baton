@@ -97,7 +97,7 @@ export function createRoomTools({
         ? `${n}${eulReul(n)} ${base}에서 ${work}${euro(work)} 작업해요`
         : `${n}${eulReul(n)} ${base} 기준으로 작업해요`;
       if (!before) {
-        text += ' (다음 요청부터 작업 폴더가 생겨요)';
+        text += ' (지금 사본을 준비해요 · 다음 요청부터 바로 써요)';
         if (!inIndex) text += ' 이 맥에는 아직 없어 자동으로 받아요';
       } else if (before.baseBranch !== base) {
         text += ' (코드 상태를 새 기준에서 다시 시작해요)';

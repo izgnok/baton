@@ -114,7 +114,7 @@ public enum RunProgress {
         for e in events {
             guard case .toolUse(let id, let name, let input) = e.kind, !done.contains(id) else { continue }
             if isAgentTool(name) { agents += 1 }
-            else if e.parent == nil { tool = .tool(name: name, detail: ToolText.summary(name: name, input: input).detail) }
+            else if e.parent == nil, !ToolText.isHidden(name) { tool = .tool(name: name, detail: ToolText.summary(name: name, input: input).detail) }
         }
         return tool ?? (agents > 0 ? .subagents(agents) : .thinking)
     }

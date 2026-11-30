@@ -241,6 +241,30 @@ test('member.status: 저장·방송·room.open 포함, 크기 제한, 비멤버 
   await C.close();
 });
 
+test('room.history: 멤버만, beforeId 이전 페이지·hasMore, room.open 에도 hasMore, 입력 검사', async () => {
+  const a = await signup('his-a');
+  const c = await signup('his-c');
+  const A = await login(a.token);
+  const C = await login(c.token);
+  const room = await A.ok(MSG.ROOM_CREATE, { name: '기록' });
+  for (let i = 0; i < 4; i++) await A.ok(MSG.CHAT_SEND, { roomId: room.id, text: `m${i}` });
+
+  const opened = await A.ok(MSG.ROOM_OPEN, { roomId: room.id });
+  assert.deepEqual([opened.messages.length, opened.hasMore], [4, false]);
+  const first = opened.messages[2].id;
+  const page = await A.ok(MSG.ROOM_HISTORY, { roomId: room.id, beforeId: first, limit: 1 });
+  assert.deepEqual([page.messages.map((m) => m.body), page.hasMore], [['m1'], true]);
+  const rest = await A.ok(MSG.ROOM_HISTORY, { roomId: room.id, beforeId: page.messages[0].id });
+  assert.deepEqual([rest.messages.map((m) => m.body), rest.hasMore], [['m0'], false]);
+
+  assert.equal((await C.req(MSG.ROOM_HISTORY, { roomId: room.id, beforeId: first })).error, 'FORBIDDEN');
+  for (const bad of [{}, { beforeId: 'x' }, { beforeId: 0 }, { beforeId: first, limit: 0 }, { beforeId: first, limit: 1001 }]) {
+    assert.equal((await A.req(MSG.ROOM_HISTORY, { roomId: room.id, ...bad })).error, 'INVALID_INPUT');
+  }
+  await A.close();
+  await C.close();
+});
+
 test('room.settings: 방장만, 값 검증, 방 상태 방송', async () => {
   const a = await signup('set-a');
   const b = await signup('set-b');

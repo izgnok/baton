@@ -92,6 +92,29 @@ export function createQueue(db, { now = Date.now, isOnline, dispatch, dispatchCa
     pump(req.room_id);
   }
 
+  /**
+   * 최근 limit 행(beforeId 가 있으면 그보다 오래된 것 중). 잘린 경계에서 Claude 요청이 반으로 나뉘지 않게,
+   * 가장 오래된 쪽 이벤트의 요청 행까지 범위를 넓힌다(limit 을 조금 넘을 수 있다)
+   * @returns {{messages: object[], hasMore: boolean}}
+   */
+  function pageMessages(userId, roomId, { limit = 500, beforeId = Number.MAX_SAFE_INTEGER } = {}) {
+    if (!isMember(db, userId, roomId)) throw new Error('FORBIDDEN');
+    const rows = db.prepare(`${SELECT_MSG} WHERE m.room_id = ? AND m.id < ? ORDER BY m.id DESC LIMIT ?`)
+      .all(roomId, beforeId, limit).reverse();
+    let lo = rows.length ? rows[0].id : beforeId;
+    const minReq = db.prepare(
+      `SELECT MIN(request_id) AS r FROM messages
+       WHERE room_id = ? AND kind = 'claude_event' AND id >= ? AND id < ?`,
+    );
+    // 재시도된 옛 요청이 끼어 있으면 그 요청까지 다시 넓힌다(드문 경우라 범위가 커져도 그대로 둔다)
+    for (let r = minReq.get(roomId, lo, beforeId).r; r !== null && r < lo; r = minReq.get(roomId, lo, beforeId).r) {
+      rows.unshift(...db.prepare(`${SELECT_MSG} WHERE m.room_id = ? AND m.id >= ? AND m.id < ? ORDER BY m.id`).all(roomId, r, lo));
+      lo = r;
+    }
+    const hasMore = !!db.prepare('SELECT 1 FROM messages WHERE room_id = ? AND id < ? LIMIT 1').get(roomId, lo);
+    return { messages: rows.map(toMessage), hasMore };
+  }
+
   return {
     postMessage(userId, roomId, text) {
       if (!isMember(db, userId, roomId)) throw new Error('FORBIDDEN');
@@ -220,10 +243,8 @@ export function createQueue(db, { now = Date.now, isOnline, dispatch, dispatchCa
       beats.clear();
     },
 
-    listMessages(userId, roomId, { limit = 500 } = {}) {
-      if (!isMember(db, userId, roomId)) throw new Error('FORBIDDEN');
-      return db.prepare(`${SELECT_MSG} WHERE m.room_id = ? ORDER BY m.id DESC LIMIT ?`)
-        .all(roomId, limit).map(toMessage).reverse();
-    },
+    pageMessages,
+
+    listMessages: (userId, roomId, opts) => pageMessages(userId, roomId, opts).messages,
   };
 }

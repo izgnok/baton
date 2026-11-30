@@ -28,6 +28,7 @@ export function buildSystemPrompt({ requesterName, memoryIndex, repos, readDirs 
     '방 메모리: ./shared/memory (목차 INDEX.md). 이 방에서 새로 알게 된 사실·결정은 여기에 md 로 남기고 INDEX.md 에 한 줄 추가한다.',
     '문서·HTML 같은 결과물: ./shared/outputs',
     '사람이 첨부한 파일: ./shared/inputs',
+    '사용자에게 물을 게 있으면 선택 창 도구(AskUserQuestion) 대신 답글로 묻고 이번 답을 끝낸다. 선택지는 번호 목록으로 적는다.',
     '',
   ];
 
@@ -56,7 +57,7 @@ export function buildSystemPrompt({ requesterName, memoryIndex, repos, readDirs 
   L.push(
     '[레포 정하기]',
     '레포 코드를 읽거나 고쳐야 하는데 그 레포가 방에 없거나 기준 브랜치가 정해져 있지 않을 때만, 사용자에게 어떤 브랜치에서 시작할지 묻고 room_set_repo 로 정한다(원격 브랜치 목록은 git_read 로 본다). 이미 정해진 레포는 묻지 않는다.',
-    '새로 정한 레포는 다음 요청부터 사본이 생긴다.',
+    '새로 정한 레포의 사본은 앱이 지금 뒤에서 준비한다. 이번 요청의 작업 폴더에는 들어 있지 않으니 코드는 다음 요청부터 사본에서 읽고 고친다.',
     '',
   );
 

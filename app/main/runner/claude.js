@@ -26,6 +26,8 @@ export function runClaude({
   if (permissionMode) args.push('--permission-mode', permissionMode);
   if (model) args.push('--model', model);
   if (effort) args.push('--effort', effort);
+  // 화면 없는 -p 실행이라 선택 창(AskUserQuestion)이 뜨지 않고 답이 없어 멈춘다. 물을 땐 답글로 묻게 막는다
+  args.push('--disallowedTools', 'AskUserQuestion');
   if (allowedTools.length) args.push('--allowedTools', ...allowedTools);
 
   return new Promise((resolve, reject) => {

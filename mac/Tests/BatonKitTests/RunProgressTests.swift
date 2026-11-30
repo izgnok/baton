@@ -24,7 +24,7 @@ import Testing
         #expect(s.detail == "grep -rn x src")
         let read = RunProgress.step([ev(1, use("a", "Read", ["file_path": .string("/a/b.js")]))])
         #expect(read.label == "파일 읽는 중")
-        #expect(RunProgress.step([ev(1, use("a", "mcp__x__y"))]).label == "mcp__x__y 실행 중")
+        #expect(RunProgress.step([ev(1, use("a", "mcp__x__y"))]).label == "x · y 실행 중")
     }
 
     @Test func lastUnfinishedToolWins() {

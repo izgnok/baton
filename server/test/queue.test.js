@@ -242,6 +242,44 @@ test('listMessages 는 마지막 limit 개를 id 오름차순으로', () => {
   assert.deepEqual(q.listMessages(a, room.id, { limit: 3 }).map((m) => m.body), ['m2', 'm3', 'm4']);
 });
 
+test('pageMessages: beforeId 로 이전 페이지·hasMore, 멤버만', () => {
+  const { db, users: [a], room, q } = setup();
+  for (let i = 0; i < 5; i++) q.postMessage(a, room.id, `m${i}`);
+  const p1 = q.pageMessages(a, room.id, { limit: 2 });
+  assert.deepEqual([p1.messages.map((m) => m.body), p1.hasMore], [['m3', 'm4'], true]);
+  const p2 = q.pageMessages(a, room.id, { limit: 2, beforeId: p1.messages[0].id });
+  assert.deepEqual([p2.messages.map((m) => m.body), p2.hasMore], [['m1', 'm2'], true]);
+  const p3 = q.pageMessages(a, room.id, { limit: 2, beforeId: p2.messages[0].id });
+  assert.deepEqual([p3.messages.map((m) => m.body), p3.hasMore], [['m0'], false]);
+  assert.equal(q.pageMessages(a, room.id).hasMore, false); // 기본 limit 500 이면 전부
+  const outsider = signup(db, { email: 'o@x.com', password: 'password1', name: 'o' }).user.id;
+  assert.throws(() => q.pageMessages(outsider, room.id, { beforeId: 99 }), { message: 'FORBIDDEN' });
+});
+
+test('pageMessages: 잘린 경계의 Claude 요청은 요청 행까지 넓혀 반쪽 이벤트가 없다', () => {
+  const { users: [a], room, q } = setup();
+  q.postMessage(a, room.id, 'old0');
+  q.postMessage(a, room.id, 'old1');
+  const req = q.postMessage(a, room.id, '@claude 하나');
+  q.appendEvent(req.id, { n: 1 });
+  q.postMessage(a, room.id, 'mid'); // 실행 중에 온 채팅도 범위 안이면 같이 온다
+  q.appendEvent(req.id, { n: 2 });
+  q.appendEvent(req.id, { n: 3 });
+  q.finish(req.id, { transcriptVersion: 0 });
+  q.postMessage(a, room.id, 'new0');
+  q.postMessage(a, room.id, 'new1');
+  // 최근 4행은 [이벤트 2·3, new0, new1] 이라 요청 행(과 이벤트 1, mid)이 잘린다
+  const p1 = q.pageMessages(a, room.id, { limit: 4 });
+  const bodies = p1.messages.map((m) => m.body);
+  assert.deepEqual(bodies.filter((b) => !b.startsWith('{')), ['하나', 'mid', 'new0', 'new1']);
+  assert.equal(p1.messages.filter((m) => m.kind === 'claude_event').length, 3);
+  assert.equal(p1.messages[0].id, req.id);
+  assert.equal(p1.hasMore, true);
+  // 다음 페이지는 요청 앞에서 이어지고 이벤트가 하나도 없다
+  const p2 = q.pageMessages(a, room.id, { limit: 4, beforeId: p1.messages[0].id });
+  assert.deepEqual([p2.messages.map((m) => m.body), p2.hasMore], [['old0', 'old1'], false]);
+});
+
 test('cancel: 대기·보류 요청은 바로 cancelled, dispatchCancel 은 부르지 않는다', () => {
   const { users: [a, b, c], room, env, q, status } = setup();
   env.online.delete(c);

@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // 테스트용 가짜 claude: FAKE_STREAM 줄 출력, FAKE_STDERR, FAKE_EXIT, FAKE_RECORD,
 // FAKE_SLEEP_MS(출력 전 대기), FAKE_TRANSCRIPT(대화 원본 쓰기), FAKE_SHARED_WRITE(shared 아래 파일 쓰기), FAKE_SHARED_BIG(shared 아래 9MB 파일),
+// FAKE_ROOM_TOOL(JSON {name, input} — --mcp-config 의 다리(/tool)로 방 도구를 부른다. FAKE_AFTER_TOOL_MS 뒤에 그때 방 폴더에 repos 가 있는지와 결과를 FAKE_ROOM_TOOL_OUT 에 기록),
 // FAKE_REPO_WRITE(첫 --add-dir 폴더 아래 파일 쓰기), FAKE_REPO_WRITE_SEQ(JSON [파일…] — 실행할 때마다 다음 파일을 쓴다, 횟수는 FAKE_SEQ_FILE 에 기록), FAKE_REPO_GIT(첫 --add-dir 폴더에서 git 실행, JSON [[인자…], …])
 import fs from 'node:fs';
 import path from 'node:path';
@@ -23,6 +24,16 @@ if (process.env.FAKE_RECORD) {
   }));
 }
 if (process.env.FAKE_SLEEP_MS) await new Promise((r) => setTimeout(r, Number(process.env.FAKE_SLEEP_MS)));
+if (process.env.FAKE_ROOM_TOOL) {
+  const argv = process.argv.slice(2);
+  const { env } = JSON.parse(fs.readFileSync(argv[argv.indexOf('--mcp-config') + 1], 'utf8')).mcpServers.rooms;
+  const res = await fetch(`http://127.0.0.1:${env.BATON_APPROVE_PORT}/tool`, {
+    method: 'POST', headers: { 'content-type': 'application/json', 'x-rooms-secret': env.BATON_APPROVE_SECRET }, body: process.env.FAKE_ROOM_TOOL,
+  });
+  const body = await res.json();
+  await new Promise((r) => setTimeout(r, Number(process.env.FAKE_AFTER_TOOL_MS ?? 0)));
+  fs.writeFileSync(process.env.FAKE_ROOM_TOOL_OUT, JSON.stringify({ ...body, reposDirExists: fs.existsSync(path.join(process.cwd(), 'repos')) }));
+}
 if (process.env.FAKE_TRANSCRIPT && process.env.FAKE_STREAM) {
   const first = fs.readFileSync(process.env.FAKE_STREAM, 'utf8').split('\n').find((l) => l.includes('session_id'));
   const sid = JSON.parse(first).session_id;

@@ -28,7 +28,14 @@ public enum PanelText {
     public static func peopleTabText(_ n: Int) -> String { "참여자(\(n))" }
 
     /// 이 대화로 새 방 만들기 시트의 기본 이름
-    public static func forkDefaultName(_ name: String) -> String { "\(name) (갈래)" }
+    /// "결제 개선" → "결제 개선 2"(이미 있으면 3, 4 …). "결제 개선 2" 를 다시 갈라도 "결제 개선 3"
+    public static func forkDefaultName(_ name: String, existing: [String] = []) -> String {
+        var base = name
+        if let r = name.range(of: #" \d+$"#, options: .regularExpression) { base = String(name[..<r.lowerBound]) }
+        var n = 2
+        while existing.contains("\(base) \(n)") || "\(base) \(n)" == name { n += 1 }
+        return "\(base) \(n)"
+    }
 
     /// 공개 여부를 바꾼 뒤 토스트
     public static func publicToast(_ isPublic: Bool) -> String { isPublic ? "공개 방으로 바꿨어요" : "비공개 방으로 바꿨어요" }

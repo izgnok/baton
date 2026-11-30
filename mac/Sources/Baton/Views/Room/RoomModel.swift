@@ -166,6 +166,13 @@ final class RoomModel {
     /// items 가 바뀔 때마다 올라간다(채팅이 맨 아래로 갈지 정한다)
     private(set) var version = 0
     var stick = false
+    /// 서버에 더 오래된 메시지가 남았는지(채팅 맨 위에서 이어 불러온다)
+    private(set) var hasMore = false
+    private(set) var loadingOlder = false
+    /// 이전 기록을 붙이기 전 맨 위 항목 id. 붙인 뒤 이 항목이 맨 위에 보이게 스크롤 위치를 맞춘다
+    private(set) var olderAnchor: String?
+    /// 이전 기록을 붙일 때마다 올라간다
+    private(set) var olderSerial = 0
     var openTools: Set<String> = []
     /// 서브에이전트 카드 중 기본 펼침 상태(작업 중이면 펼침, 끝났으면 접힘)를 뒤집은 것
     var toggledAgents: Set<String> = []
@@ -243,6 +250,7 @@ final class RoomModel {
             return
         }
         messages = (data["messages"]?.array ?? []).compactMap(ChatMessage.init).sorted { $0.id < $1.id }
+        hasMore = data["hasMore"]?.bool ?? false
         state = data["state"]
         memberStatus = [:]
         if case .object(let o)? = data["memberStatus"] {
@@ -258,6 +266,25 @@ final class RoomModel {
         rebuild()
         stick = true
         if app.claude == nil { Task { await app.refreshClaude() } }
+    }
+
+    /// 가지고 있는 가장 오래된 메시지보다 이전 기록을 더 불러와 앞에 붙인다. 이미 있는 id 는 그대로 둔다
+    func loadOlder() async {
+        guard hasMore, !loadingOlder, !loading, let beforeId = messages.first?.id else { return }
+        loadingOlder = true
+        defer { loadingOlder = false }
+        guard let data = try? await app.call("loadOlder", .object([
+            "roomId": .number(Double(roomId)), "beforeId": .number(Double(beforeId)),
+        ])) else { return }
+        // 읽는 사이 방을 다시 불러왔으면(목록이 바뀜) 이 결과는 버린다
+        guard messages.first?.id == beforeId else { return }
+        let known = Set(messages.map(\.id))
+        let older = (data["messages"]?.array ?? []).compactMap(ChatMessage.init).filter { !known.contains($0.id) }
+        olderAnchor = items.first?.id
+        messages = (older + messages).sorted { $0.id < $1.id }
+        hasMore = data["hasMore"]?.bool ?? false
+        rebuild(follow: false)
+        olderSerial += 1
     }
 
     // MARK: 알림
@@ -399,7 +426,8 @@ final class RoomModel {
 
     // MARK: 채팅 항목 만들기(room.js renderMessages 와 같은 순서)
 
-    private func rebuild() {
+    /// follow 가 false 면 version 을 올리지 않는다(이전 기록을 앞에 붙일 때 채팅이 맨 아래로 따라가지 않게)
+    private func rebuild(follow: Bool = true) {
         var events: [Int: [ParsedEvent]] = [:]
         for m in messages where m.kind == "claude_event" {
             if let rid = m.requestId, let ev = m.event { events[rid, default: []].append(ev) }
@@ -423,7 +451,7 @@ final class RoomModel {
             }
         }
         items = out
-        version += 1
+        if follow { version += 1 }
     }
 
     private func claudeItem(_ req: ChatMessage, _ events: [ParsedEvent]) -> ChatItem? {

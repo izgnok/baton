@@ -43,7 +43,7 @@ test('성공: 이벤트 수·sessionId·result, stdin 으로 프롬프트, resum
   assert.deepEqual(result, { sessionId: SID, result: 'ok', permissionDenials: [] });
   assert.equal(rec.stdin, '프롬프트\n두 줄');
   assert.equal(fs.realpathSync(rec.cwd), fs.realpathSync(tmp));
-  assert.deepEqual(rec.argv, ['-p', '--output-format', 'stream-json', '--verbose', '--forward-subagent-text']);
+  assert.deepEqual(rec.argv, ['-p', '--output-format', 'stream-json', '--verbose', '--forward-subagent-text', '--disallowedTools', 'AskUserQuestion']);
 });
 
 test('옵션은 각각 정확한 인자로 들어간다', async () => {
@@ -54,13 +54,13 @@ test('옵션은 각각 정확한 인자로 들어간다', async () => {
     '-p', '--output-format', 'stream-json', '--verbose', '--forward-subagent-text', '--resume', 'abc',
     '--add-dir', '/r1', '--add-dir', '/r2', '--append-system-prompt', '목차',
     '--mcp-config', '/m.json', '--permission-prompt-tool', 'mcp__rooms__approve',
-    '--permission-mode', 'default',
+    '--permission-mode', 'default', '--disallowedTools', 'AskUserQuestion',
   ]);
 });
 
 test('fork 면 --resume 뒤에 --fork-session, 세션이 없으면 붙이지 않는다', async () => {
   const withSession = (await run('stream-ok.jsonl', { sessionId: 'abc', fork: true })).rec.argv;
-  assert.deepEqual(withSession.slice(withSession.indexOf('--resume')), ['--resume', 'abc', '--fork-session']);
+  assert.deepEqual(withSession.slice(withSession.indexOf('--resume'), withSession.indexOf('--resume') + 3), ['--resume', 'abc', '--fork-session']);
   assert.equal((await run('stream-ok.jsonl', { sessionId: 'abc' })).rec.argv.includes('--fork-session'), false);
   assert.equal((await run('stream-ok.jsonl', { fork: true })).rec.argv.includes('--fork-session'), false);
 });
@@ -70,14 +70,14 @@ test('env 는 환경 변수에 더해지고, allowedTools 는 한 개씩 인자�
     env: { EXTRA_FLAG: 'on' }, allowedTools: ['mcp__rooms__git_read', 'Read(//a/**)'],
   });
   assert.deepEqual(rec.argv, [
-    '-p', '--output-format', 'stream-json', '--verbose', '--forward-subagent-text', '--allowedTools', 'mcp__rooms__git_read', 'Read(//a/**)',
+    '-p', '--output-format', 'stream-json', '--verbose', '--forward-subagent-text', '--disallowedTools', 'AskUserQuestion', '--allowedTools', 'mcp__rooms__git_read', 'Read(//a/**)',
   ]);
   assert.equal(rec.extraFlag, 'on');
 });
 
 test('model·effort 는 있을 때만 --model·--effort 로, 빈 값이면 안 붙는다', async () => {
   const withBoth = await run('stream-ok.jsonl', { model: 'opus', effort: 'high' });
-  assert.deepEqual(withBoth.rec.argv, ['-p', '--output-format', 'stream-json', '--verbose', '--forward-subagent-text', '--model', 'opus', '--effort', 'high']);
+  assert.deepEqual(withBoth.rec.argv, ['-p', '--output-format', 'stream-json', '--verbose', '--forward-subagent-text', '--model', 'opus', '--effort', 'high', '--disallowedTools', 'AskUserQuestion']);
   const empty = await run('stream-ok.jsonl', { model: '', effort: undefined });
   assert.equal(empty.rec.argv.includes('--model') || empty.rec.argv.includes('--effort'), false);
 });

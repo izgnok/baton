@@ -113,9 +113,15 @@ export function attachWs(server, { db, files }) {
       const roomId = Number(m.roomId);
       return {
         state: stateOf(u, roomId),
-        messages: queue.listMessages(u, roomId),
+        ...queue.pageMessages(u, roomId),
         memberStatus: Object.fromEntries(memberStatus.get(roomId) ?? []),
       };
+    },
+    [MSG.ROOM_HISTORY]: (u, m) => {
+      const beforeId = Number(m.beforeId);
+      const limit = m.limit === undefined ? 500 : Number(m.limit);
+      if (!Number.isInteger(beforeId) || beforeId < 1 || !Number.isInteger(limit) || limit < 1 || limit > 1000) throw bad();
+      return queue.pageMessages(u, Number(m.roomId), { limit, beforeId });
     },
     [MSG.ROOM_LEAVE]: (u, m) => {
       const roomId = Number(m.roomId);

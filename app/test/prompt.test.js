@@ -52,6 +52,7 @@ test('안내문: 브랜치를 옮기지 않고(U14), push 는 시킬 때만, 기
   assert.ok(sys.includes('`git switch`·`git checkout -b` 등으로 브랜치를 옮기지 않는다'));
   assert.ok(sys.includes('그때만 room_set_repo 로 기준·작업 브랜치를 바꾼다') && sys.includes('push 안 한 변경이 있으면 먼저 알리고 확인받는다'));
   assert.ok(sys.includes('"push 해줘"') && sys.includes('작업 단위로 나눠 커밋') && sys.includes('`[키] feat|fix|refactor: 요약`'));
-  assert.ok(sys.includes('새로 정한 레포는 다음 요청부터 사본이 생긴다'));
+  assert.ok(sys.includes('새로 정한 레포의 사본은 앱이 지금 뒤에서 준비한다'));
+  assert.ok(sys.includes('선택 창 도구(AskUserQuestion) 대신 답글로 묻고'));
   assert.ok(!sys.includes('방이 따라') && !sys.includes('아직 원격에 없음') && !sys.includes('switch -c'));
 });

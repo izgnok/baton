@@ -18,7 +18,7 @@ import { createSharedSync } from './sharedSync.js';
 import { attachFiles } from './attach.js';
 import { safeJoin } from '@baton/shared/paths.js';
 import { worktreePath, removeWorktree, discardWorktree, listRepoFiles } from './runner/worktree.js';
-import { syncRepoCode } from './runner/codeSync.js';
+import { syncRepoCode, updateRoomRef } from './runner/codeSync.js';
 import { snapshot as stateSnapshot } from './runner/codeState.js';
 import { createRoomTools } from './roomTools.js';
 
@@ -87,6 +87,8 @@ export function createService({ emit, relaunch }) {
         http: client.http,
         askUser: (q) => askUser(q, { requestId, roomId }),
         closeApproval,
+        // 미리 준비하던 사본이 있으면 끝나기를 기다린다(같은 사본을 동시에 만들지 않게)
+        beforeSync: () => Promise.allSettled([...codeSyncs].filter(([k]) => k.startsWith(`${roomId}:`)).map(([, j]) => j)),
         lastApplied: config.rooms[roomId]?.code ?? {},
         onCodeApplied: (repoId, snapshot) => setApplied(roomId, repoId, snapshot), // 사본이 맞춰진 서버 스냅샷은 이 맥에만 기록한다
         ensureSource: (repo) => cloneSource(roomId, repo),
@@ -110,8 +112,8 @@ export function createService({ emit, relaunch }) {
       if (n > 0) runningRooms.set(roomId, n); else runningRooms.delete(roomId);
       if (!n) {
         syncShared(roomId).catch(() => {}); // 실행이 올린 결과로 기준(스냅샷)을 다시 맞춘다
-        for (const repoId of codeDirty.get(roomId) ?? []) syncCopyInBackground(roomId, repoId); // 실행 중에 온 다른 멤버의 변경
-        codeDirty.delete(roomId);
+        for (const fn of afterRun.get(roomId)?.values() ?? []) fn(); // 실행 중에 온 다른 멤버의 변경·레포 변경
+        afterRun.delete(roomId);
       }
     }
   }
@@ -130,13 +132,15 @@ export function createService({ emit, relaunch }) {
       if (m.type === MSG.ROOM_STATE) {
         const roomId = m.state.room.id;
         const names = (s) => JSON.stringify(s?.repos.map((r) => [r.id, r.name]));
-        const renamed = names(roomCache.get(roomId)) !== names(m.state);
+        const prev = roomCache.get(roomId);
+        const renamed = names(prev) !== names(m.state);
         roomCache.set(roomId, m.state);
         const linked = autoLink(roomId, m.state);
         if (linked) toRenderer('rooms:event', { type: 'local.repos', roomId });
         if (linked || renamed) sendMemberStatus(roomId);
         rescanIfMissing();
         cloneMissing(roomId, m.state);
+        if (prev) onReposChanged(roomId, prev, m.state);
       } else if (m.type === MSG.ROOM_DELETE) roomCache.delete(m.roomId);
       // 다른 사람이 공유 파일을 바꿨으면 이 PC 에 받아 둔 방만 다시 맞춘다
       else if (m.type === MSG.SHARED_CHANGED && fs.existsSync(roomDirOf(m.roomId))) {
@@ -176,7 +180,15 @@ export function createService({ emit, relaunch }) {
 
   // ---- 공유 사본 맞추기 ----
   const codeSyncs = new Map(); // `${방}:${레포}` → 줄 끝 작업(같은 레포 맞추기는 하나씩)
-  const codeDirty = new Map(); // 방 id → 실행 중에 변경 알림이 온 레포 id 들(실행이 끝난 뒤 맞춘다)
+  const afterRun = new Map(); // 방 id → Map(작업 이름 → 함수): 이 방이 이 맥에서 실행 중일 때 끝난 뒤로 미룬 일(같은 이름은 마지막 것만)
+  const preparing = new Set(); // 사본을 미리 준비하는 중인 `${방}:${레포}` (레포 카드의 받는 중 표시)
+
+  // 이 방이 이 맥에서 실행 중이면(작업 폴더가 실행 시작 때 고정이라 사본을 건드리면 안 된다) 끝난 뒤에, 아니면 바로 한다
+  function whenIdle(roomId, name, fn) {
+    if (!runningRooms.has(roomId)) return void fn();
+    if (!afterRun.has(roomId)) afterRun.set(roomId, new Map());
+    afterRun.get(roomId).set(name, fn);
+  }
 
   /**
    * 방 레포 사본을 지금 서버 상태로 맞춘다. background: 알림 때 — 직접 고친 사본이면 합치지 않고 local_changes 로 알린다
@@ -226,24 +238,71 @@ export function createService({ emit, relaunch }) {
     const roomId = Number(m.roomId);
     const repoId = Number(m.repoId);
     if (m.userId === config.user?.id || !config.rooms[roomId]?.repos?.[repoId]) return; // 내가 올린 것·원본이 없는 레포
-    if (runningRooms.has(roomId)) {
-      if (!codeDirty.has(roomId)) codeDirty.set(roomId, new Set());
-      codeDirty.get(roomId).add(repoId);
-      return;
+    whenIdle(roomId, `sync:${repoId}`, () => syncCopyInBackground(roomId, repoId));
+  }
+
+  // 레포가 새로 생기거나 기준 브랜치가 바뀌면 각 맥이 뒤에서 사본을 준비하고, 방에서 빠진 레포는 사본을 치운다.
+  // 요청한 맥도 같은 경로다(서버는 방 상태를 알린 뒤 방 도구 응답을 보낸다) — 실행 중이면 끝난 뒤
+  function onReposChanged(roomId, prev, state) {
+    if (process.env.BATON_SCREENSHOT) return;
+    const before = new Map(prev.repos.map((r) => [r.id, r]));
+    for (const repo of state.repos) {
+      if (before.get(repo.id)?.baseBranch !== repo.baseBranch) whenIdle(roomId, `prepare:${repo.id}`, () => prepareCopy(roomId, repo.id));
     }
-    syncCopyInBackground(roomId, repoId);
+    const left = prev.repos.filter((r) => !state.repos.some((x) => x.id === r.id));
+    if (left.length) whenIdle(roomId, `drop:${left.map((r) => r.id)}`, () => dropCopies(roomId, left));
+  }
+
+  // 방 레포 사본을 만들고 서버 코드 상태로 맞춘다. 원본을 자동으로 받는 중이면 끝난 뒤. 실패해도 다음 실행이 다시 한다
+  async function prepareCopy(roomId, repoId) {
+    const key = `${roomId}:${repoId}`;
+    await cloneChain.catch(() => {});
+    if (!config.rooms[roomId]?.repos?.[repoId]) return; // 원본이 없고 자동으로도 못 받는 환경
+    preparing.add(key);
+    toRenderer('rooms:event', { type: 'local.repos', roomId });
+    let status = 'ok';
+    try {
+      status = (await syncCopy(roomId, repoId, { fresh: true })).status;
+    } catch (e) {
+      if (e.message === 'NOT_FOUND') return; // 그 사이 빠진 레포
+      console.error('사본 준비 실패', e);
+      status = 'failed';
+    } finally {
+      preparing.delete(key);
+      toRenderer('rooms:event', { type: 'local.repos', roomId });
+    }
+    if (status !== 'ok') toRenderer('rooms:event', { type: 'local.code', roomId, repoId, status });
+  }
+
+  // 방에서 빠진 레포의 사본 폴더와 원본의 사본 등록·이름표를 지운다. 서버에 올리지 않은 변경이 있으면 남기고 알린다
+  async function dropCopies(roomId, repos) {
+    const kept = [];
+    for (const repo of repos) {
+      await codeSyncs.get(`${roomId}:${repo.id}`)?.catch(() => {});
+      try {
+        await removeCopyOf(roomId, repo);
+        await updateRoomRef({ sourcePath: config.rooms[roomId]?.repos?.[repo.id], roomId, repoId: repo.id, snapshot: null });
+      } catch (e) {
+        kept.push({ repoId: repo.id, name: repo.name, path: worktreePath(roomId, repo), reason: e.reason ?? 'FAILED' });
+      }
+    }
+    if (kept.length) toRenderer('rooms:event', { type: 'local.worktreesKept', roomId, kept });
   }
 
   // ---- 방 도구(Claude 가 방 설정을 바꾸는 MCP 도구) ----
   // 사본 폴더를 지운다. 서버에 올리지 않은 변경(마지막으로 맞춘 상태와 다른 내용)이 있으면 던진다
   async function removeCopy(roomId, repoId) {
     const repo = (await stateOf(roomId)).repos.find((r) => r.id === repoId);
-    if (!repo) return;
+    if (repo) await removeCopyOf(roomId, repo);
+  }
+
+  async function removeCopyOf(roomId, repo) {
+    const repoId = repo.id;
     const wt = worktreePath(roomId, repo);
     const last = config.rooms[roomId]?.code?.[repoId] ?? null;
     if (fs.existsSync(wt)) {
       const s = await stateSnapshot({ worktree: wt, base: `origin/${repo.baseBranch}`, prev: last }).catch(() => null);
-      if (!s || (last ? !s.same : !s.empty)) throw new Error('이 맥 사본에 서버에 올리지 않은 변경이 있어요. 먼저 실행을 한 번 더 하거나 push 해 주세요');
+      if (!s || (last ? !s.same : !s.empty)) throw Object.assign(new Error('이 맥 사본에 서버에 올리지 않은 변경이 있어요. 먼저 실행을 한 번 더 하거나 push 해 주세요'), { reason: 'DIRTY' });
     }
     await discardWorktree({ sourcePath: config.rooms[roomId]?.repos?.[repoId], worktreePath: wt });
     setApplied(roomId, repoId, null);
@@ -412,7 +471,7 @@ export function createService({ emit, relaunch }) {
       const wt = worktreePath(roomId, state.repos.find((x) => x.id === r.repoId));
       return {
         repoId: r.repoId, localPath: r.localPath, worktreePath: wt, worktreeExists: fs.existsSync(wt),
-        ...(r.block && { block: r.block }), ...(cloning.has(`${roomId}:${r.repoId}`) && { cloning: true }),
+        ...(r.block && { block: r.block }), ...((cloning.has(`${roomId}:${r.repoId}`) || preparing.has(`${roomId}:${r.repoId}`)) && { cloning: true }),
       };
     });
     return { results };
@@ -513,6 +572,8 @@ export function createService({ emit, relaunch }) {
       const mine = config.rooms[a.roomId] ?? {};
       return { ...data, myModel: { model: mine.model ?? '', effort: mine.effort ?? '' } };
     },
+    // 채팅 맨 위에서 이전 기록 더 불러오기: { messages, hasMore }
+    loadOlder: ({ roomId, beforeId }) => req(MSG.ROOM_HISTORY, { roomId, beforeId }),
     setRoomModel: ({ roomId, model, effort }) => {
       config = setRoomModel(config, roomId, model, effort);
       saveConfig(config);

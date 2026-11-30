@@ -15,7 +15,7 @@ struct ChatView: View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
-                    Color.clear.frame(height: 20).id("top")
+                    topRow.id("top")
                     ForEach(Array(model.items.enumerated()), id: \.element.id) { i, item in
                         ChatItemView(item: item, model: model)
                             .padding(.top, i == 0 ? 0 : gap(item))
@@ -37,6 +37,13 @@ struct ChatView: View {
                 scrollToBottom(proxy)
                 model.stick = false
             }
+            .onChange(of: model.olderSerial) {
+                guard let id = model.olderAnchor else { return }
+                Task {
+                    try? await Task.sleep(for: .milliseconds(50)) // 앞에 붙은 항목의 높이가 잡힌 뒤
+                    proxy.scrollTo(id, anchor: .top)
+                }
+            }
             .onChange(of: model.scrollRequest) { _, req in
                 guard let req else { return }
                 Task {
@@ -50,6 +57,21 @@ struct ChatView: View {
                 }
             }
         }
+    }
+
+    /// 맨 위 한 줄. 보이면 이전 대화를 더 불러오고, 더 없으면 시작을 알린다(방을 열어 맨 아래로 가는 중에는 불러오지 않는다)
+    private var topRow: some View {
+        Group {
+            if model.loadingOlder {
+                Text("이전 대화 불러오는 중…")
+            } else if model.loaded && !model.hasMore {
+                Text("대화의 시작이에요")
+            }
+        }
+        .typo(.caption).foregroundStyle(Theme.sub)
+        .frame(maxWidth: .infinity, minHeight: 20)
+        .padding(.bottom, 8)
+        .onAppear { if !model.stick { Task { await model.loadOlder() } } }
     }
 
     /// 같은 사람이 이어 보낸 메시지는 간격 4, 그 밖은 12

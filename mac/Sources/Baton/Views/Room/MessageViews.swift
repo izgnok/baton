@@ -234,7 +234,7 @@ struct ClaudePartView: View {
     var body: some View {
         switch part {
         case .text(_, let blocks): MarkdownView(blocks: blocks)
-        case .tool(let key, _, let name, let input): ToolLineView(model: model, key: key, name: name, input: input)
+        case .tool(let key, _, let name, let input): if !ToolText.isHidden(name) { ToolLineView(model: model, key: key, name: name, input: input) }
         case .thinking(let key, let text, let seconds): ThinkingLineView(model: model, key: key, text: text, seconds: seconds)
         case .agent(let key, let title, let running, let parts): AgentCardView(model: model, key: key, title: title, running: running, parts: parts)
         case .error(let text): Text(text).typo(.ui).foregroundStyle(Theme.dangerText)
