@@ -66,29 +66,56 @@ struct Composer: View {
 
     // MARK: 첨부: 칩 줄 · 📎 버튼
 
+    private static let thumbSize: CGFloat = 56
+
     private var chips: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
                 ForEach(cm.attachments) { a in
-                    HStack(spacing: 6) {
-                        Image(systemName: "paperclip").font(.system(size: 11)).foregroundStyle(Theme.sub)
-                        Text(a.name).typo(.caption).foregroundStyle(Theme.text)
-                            .lineLimit(1).truncationMode(.middle).frame(maxWidth: 220).help(a.name)
-                        Button { cm.removeAttachment(a.id) } label: {
-                            Image(systemName: "xmark").font(.system(size: 9, weight: .bold)).foregroundStyle(Theme.sub)
-                                .frame(width: 16, height: 16).contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(cm.sending)
-                        .help("빼기")
-                        .accessibilityLabel("\(a.name) 빼기")
-                    }
-                    .padding(.leading, 8).padding(.trailing, 4).frame(height: 24)
-                    .background(RoundedRectangle(cornerRadius: Theme.radius).fill(Theme.card))
+                    if let t = a.thumb { thumbChip(a, t) } else { fileChip(a) }
                 }
             }
         }
-        .frame(height: 24)
+        .frame(height: cm.attachments.contains { $0.thumb != nil } ? Self.thumbSize : 24)
+    }
+
+    /// 이미지 첨부: 미리보기 + 오른쪽 위 ✕
+    private func thumbChip(_ a: Attachment, _ t: NSImage) -> some View {
+        Image(nsImage: t).resizable().scaledToFill()
+            .frame(width: Self.thumbSize, height: Self.thumbSize).clipped()
+            .clipShape(RoundedRectangle(cornerRadius: Theme.radius))
+            .overlay(RoundedRectangle(cornerRadius: Theme.radius).strokeBorder(Theme.line, lineWidth: 1))
+            .overlay(alignment: .topTrailing) {
+                Button { cm.removeAttachment(a.id) } label: {
+                    Image(systemName: "xmark").font(.system(size: 8, weight: .bold)).foregroundStyle(.white)
+                        .frame(width: 16, height: 16).background(Circle().fill(.black.opacity(0.6))).contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .padding(3)
+                .disabled(cm.sending)
+                .help("빼기")
+                .accessibilityLabel("\(a.name) 빼기")
+            }
+            .help(a.name)
+            .accessibilityLabel(a.name)
+    }
+
+    private func fileChip(_ a: Attachment) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: "paperclip").font(.system(size: 11)).foregroundStyle(Theme.sub)
+            Text(a.name).typo(.caption).foregroundStyle(Theme.text)
+                .lineLimit(1).truncationMode(.middle).frame(maxWidth: 220).help(a.name)
+            Button { cm.removeAttachment(a.id) } label: {
+                Image(systemName: "xmark").font(.system(size: 9, weight: .bold)).foregroundStyle(Theme.sub)
+                    .frame(width: 16, height: 16).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(cm.sending)
+            .help("빼기")
+            .accessibilityLabel("\(a.name) 빼기")
+        }
+        .padding(.leading, 8).padding(.trailing, 4).frame(height: 24)
+        .background(RoundedRectangle(cornerRadius: Theme.radius).fill(Theme.card))
     }
 
     private var attachButton: some View {

@@ -73,7 +73,7 @@ final class CaptureDriver {
         }
     }
 
-    /// 장면의 ui: codeDiffOpen(diff 펼침·접힘), scrollTo('top'·'codeCard'), composer(입력창 글)
+    /// 장면의 ui: codeDiffOpen(diff 펼침·접힘), scrollTo('top'·'codeCard'), composer(입력창 글), pastedImage(붙여넣은 이미지 첨부 켜기·끄기)
     private func applyUI(_ ui: JSON) async {
         guard let room = app.currentRoom else { return }
         if let open = ui["codeDiffOpen"]?.bool {
@@ -84,11 +84,27 @@ final class CaptureDriver {
             room.composer.setText(text)
             try? await Task.sleep(for: .milliseconds(700)) // 레포 파일 검색(200ms 디바운스)
         }
+        if let on = ui["pastedImage"]?.bool {
+            for a in room.composer.attachments { room.composer.removeAttachment(a.id) }
+            if on, let png = Self.samplePNG() { room.composer.addImage(png) }
+        }
         switch ui["scrollTo"]?.string {
         case "codeCard": room.scroll(.codeCard)
         case "top": room.scroll(.top)
         default: break
         }
+    }
+
+    /// 붙여넣은 화면 캡처처럼 보이는 가짜 이미지(창 모양 띠 두 개)
+    private static func samplePNG() -> Data? {
+        let img = NSImage(size: NSSize(width: 320, height: 200), flipped: false) { r in
+            NSColor(calibratedRed: 0.93, green: 0.92, blue: 0.88, alpha: 1).setFill(); r.fill()
+            NSColor(calibratedRed: 0.18, green: 0.44, blue: 0.37, alpha: 1).setFill(); NSRect(x: 0, y: 170, width: 320, height: 30).fill()
+            NSColor.white.setFill(); NSRect(x: 24, y: 40, width: 272, height: 100).fill()
+            return true
+        }
+        guard let tiff = img.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff) else { return nil }
+        return rep.representation(using: .png, properties: [:])
     }
 
     /// 창 내용을 PNG 로 저장한다. 맥 기본 시트와 미리보기 창은 별도 창이라 창 내용에 안 찍히므로 각각 따로 그려 제자리에 얹는다

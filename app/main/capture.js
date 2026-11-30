@@ -1,7 +1,7 @@
 // 화면 캡처 모드(BATON_SCREENSHOT=<폴더>). 임시 서버·가짜 데이터로 "찍을 장면"을 차례로 만들고,
 // 그리는 일은 밖(shoot)이 맡는다. 장면 = { name, view, opts, dark, ui }
 //   opts: 화면 전환 인자(window.__debug.go 와 같다), dark: 다크로 찍는지
-//   ui: { codeDiffOpen?: boolean, scrollTo?: 'top'|'codeCard', composer?: string } — 같은 화면에서 이어 찍을 때 바뀐 것만 적는다
+//   ui: { codeDiffOpen?: boolean, scrollTo?: 'top'|'codeCard', composer?: string, pastedImage?: boolean } — 같은 화면에서 이어 찍을 때 바뀐 것만 적는다
 // 앞 장면과 view·opts·dark 가 같으면 shoot 은 화면을 다시 열지 않고 상태를 이어 간다
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
@@ -345,11 +345,11 @@ export async function startCapture(outDir) {
 
     // 자동완성 팝업: / 로 명령·스킬, @ 로 멤버·파일
     await shoot(scene('09-autocomplete', 'room', at('repos'), { composer: '/' }));
-    await shoot(scene('09b-autocomplete-mention', 'room', at('repos'), { composer: '@ti' }));
+    await shoot(scene('09b-autocomplete-mention', 'room', at('repos'), { composer: '@ti', pastedImage: true }));
 
     // 업데이트 띠(가짜 알림)
     emit('update', { count: 3, subjects: ['방 목록에 사용량 막대', '입력창 자동완성', '서버 자동 재시작'], serverMismatch: true });
-    await shoot(scene('10-update', 'room', at('repos'), { composer: '' }));
+    await shoot(scene('10-update', 'room', at('repos'), { composer: '', pastedImage: false }));
     emit('update', { count: 0, subjects: [], serverMismatch: false });
 
     await lightDark('-dark');

@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 import Observation
 
 /// 입력창 상태: 글·보낼 대상·자동완성. 글의 진짜 주인은 입력칸(NSTextView)이고,
@@ -11,6 +11,29 @@ struct Attachment: Identifiable, Equatable {
     let source: Source
     /// 공유 폴더에 올려 둔 경로(`inputs/a.png`). 올린 뒤 보내기가 실패해 다시 보낼 때 또 올리지 않는다
     var uploaded: String?
+    /// 이미지면 칩 대신 보일 미리보기(만들 때 한 번 줄여 둔다)
+    let thumb: NSImage?
+
+    init(name: String, source: Source) {
+        self.name = name
+        self.source = source
+        thumb = Self.thumbnail(source)
+    }
+
+    private static let imageExts: Set<String> = ["png", "jpg", "jpeg", "gif", "heic", "heif", "webp", "tiff", "tif", "bmp"]
+
+    /// 긴 변 160px 로 줄인 미리보기. 이미지가 아니거나 못 읽으면 nil
+    private static func thumbnail(_ source: Source) -> NSImage? {
+        let img: NSImage?
+        switch source {
+        case .image(let d): img = NSImage(data: d)
+        case .file(let u): img = imageExts.contains(u.pathExtension.lowercased()) ? NSImage(contentsOf: u) : nil
+        }
+        guard let img, img.size.width > 0, img.size.height > 0 else { return nil }
+        let k = min(1, 160 / max(img.size.width, img.size.height))
+        let size = NSSize(width: img.size.width * k, height: img.size.height * k)
+        return NSImage(size: size, flipped: false) { r in img.draw(in: r); return true }
+    }
 }
 
 @MainActor @Observable
