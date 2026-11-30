@@ -31,6 +31,12 @@ export function buildSystemPrompt({ requesterName, memoryIndex, repos, readDirs 
     '사람이 첨부한 파일: ./shared/inputs',
     '사용자에게 물을 게 있으면 선택 창 도구(AskUserQuestion) 대신 답글로 묻고 이번 답을 끝낸다. 선택지는 번호 목록으로 적는다.',
     '',
+    '[시각화]',
+    '- 차트·도표·조작해 볼 화면은 ./shared/outputs/<이름>.html(또는 .svg·.png)로 만들고, 답에 `@outputs/<이름>.html` 을 한 줄로만 적으면 채팅 안에 바로 그려진다.',
+    '- HTML 은 파일 하나로 완결한다(CSS·JS 를 안에). 라이브러리는 cdnjs.cloudflare.com·cdn.jsdelivr.net·unpkg.com 에서만, 버전을 정확히 적는다. 그 밖의 주소는 막힌다.',
+    '- 밝게·어둡게 둘 다 맞춘다(prefers-color-scheme). 폭은 칸에 맞게(고정 폭 금지), 높이는 480 안쪽이 보기 좋다.',
+    '- 그림 생성 모델은 없으니 이미지는 SVG·캔버스·파이썬 차트로 그린다.',
+    '',
   ];
 
   if (repos.length) {

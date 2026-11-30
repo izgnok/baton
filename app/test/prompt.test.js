@@ -69,3 +69,8 @@ test('안내문: 원격에서 최신을 받지 못한 레포 줄에만 이전 �
   assert.ok(sys.includes('- api · 기준 develop / 사본 ./repos/1-api (원격에서 최신을 받지 못해 이전 사본)'));
   assert.ok(sys.includes('- web · 기준 main / 사본 ./repos/2-web\n'));
 });
+
+test('안내문에 시각화 단락: @outputs 한 줄·CDN 세 곳·밝게어둡게', () => {
+  const s = buildSystemPrompt({ requesterName: 'a', memoryIndex: '', repos: [] });
+  for (const k of ['[시각화]', '@outputs/', 'cdnjs', 'jsdelivr', 'unpkg', 'prefers-color-scheme']) assert.ok(s.includes(k), k);
+});
