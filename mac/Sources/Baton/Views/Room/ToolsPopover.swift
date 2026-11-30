@@ -107,13 +107,20 @@ struct ToolsPopover: View {
                     }
                     .padding(.bottom, 8)
                 }
-                .frame(maxHeight: 380)
+                // 팝오버 안 ScrollView 는 maxHeight 만 주면 가장 작은 높이로 접힌다 → 줄 수로 높이를 정한다(넘치면 스크롤)
+                .frame(height: min(420, Self.listHeight(servers)))
             }
         } else if tools.failed {
             Text("도구 목록을 불러오지 못했어요").typo(.ui).foregroundStyle(Theme.dangerText).padding(16)
         } else {
             Text("불러오는 중…").typo(.ui).foregroundStyle(Theme.sub).padding(16)
         }
+    }
+
+    /// 요약 줄 + 묶음 제목 + 줄(30)의 높이 합
+    private static func listHeight(_ servers: [ToolsModel.Server]) -> CGFloat {
+        let groups = Set(servers.map(\.group)).count
+        return 28 + CGFloat(groups) * 36 + CGFloat(servers.count) * 30 + 8
     }
 
     private func row(_ s: ToolsModel.Server) -> some View {
