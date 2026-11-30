@@ -50,7 +50,8 @@ struct ParsedEvent: Equatable {
     var parts: [ClaudePart] = []
     var cards: [CodeResult] = []
     var run: [RunEvent] = []
-    /// 끼워 넣은 요청을 Claude 가 읽은 표시(rooms_inject_read)면 그 요청 id
+    /// 끼워 넣은 요청이 실행 중인 Claude 에 들어간 표시면 그 요청 id.
+    /// claude 가 넣는 즉시 보내는 command_lifecycle(queued, uuid inject-<id>)이 먼저 오고, 없으면 읽은 표시(rooms_inject_read)
     var injectReadId: Int?
     /// 이벤트가 서버에 도착한 시각(ms)
     var at: Double = 0
@@ -81,6 +82,8 @@ struct ParsedEvent: Equatable {
             }
         case "rooms_inject_read":
             injectReadId = ev["injectId"]?.int
+        case "command_lifecycle":
+            if ev["state"]?.string == "queued", let u = ev["command_uuid"]?.string, u.hasPrefix("inject-") { injectReadId = Int(u.dropFirst(7)) }
         case "rooms_repo_set":
             if let t = ev["text"]?.string, !t.isEmpty { parts.append(.notice(key: "\(id):r", text: t, warn: false)) }
         case "rooms_code_too_big":
@@ -509,8 +512,8 @@ final class RoomModel {
         if follow { version += 1 }
     }
 
-    /// 요청 하나의 답을 끼워 넣은 글을 읽은 지점마다 나눈다. 0번은 요청 아래, k번은 k번째로 읽힌 요청 아래(anchor)에 놓인다.
-    /// 지금 단계 줄은 마지막 블록에만, 지난 시간은 그 블록이 시작된 시각(읽은 시각)부터 잰다. 코드 카드는 마지막 블록에
+    /// 요청 하나의 답을 끼워 넣은 글이 들어간 지점마다 나눈다(시간 순서). 0번은 요청 아래, k번은 k번째로 들어간 요청 아래(anchor)에 놓인다.
+    /// 지금 단계 줄은 마지막 블록에만, 지난 시간은 그 블록이 시작된 시각(들어간 시각)부터 잰다. 코드 카드는 마지막 블록에
     private func claudeBlocks(_ req: ChatMessage, _ events: [ParsedEvent]) -> [(anchor: Int, item: ChatItem)] {
         let cards = events.flatMap(\.cards)
         let model = events.filter { $0.parent == nil }.compactMap(\.model).first
@@ -523,7 +526,8 @@ final class RoomModel {
         var since = [req.createdAt]
         var segOf: [Int] = []
         for e in events {
-            if let id = e.injectReadId { anchors.append(id); since.append(e.at) }
+            // 같은 요청의 두 번째 표시(들어감 → 읽음)는 건너뛴다
+            if let id = e.injectReadId, !anchors.contains(id) { anchors.append(id); since.append(e.at) }
             segOf.append(anchors.count - 1)
         }
 

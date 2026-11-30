@@ -289,7 +289,8 @@ export async function startCapture(outDir) {
       const m = await b.request(MSG.CHAT_SEND, { roomId, text: t });
       await b.request(MSG.REQUEST_INJECT, { requestId: m.id });
       await b.request(MSG.RUN_INJECTED, { requestId: runningId, injectId: m.id, ok: true });
-      await event(runningId, { type: 'rooms_inject_read', injectId: m.id });
+      // claude 가 넣는 즉시 보내는 표시(이 시각부터 그 뒤 답이 이 말풍선 아래로)
+      await event(runningId, { type: 'command_lifecycle', command_uuid: `inject-${m.id}`, state: 'queued' });
     }
     await handlers.sendMessage({ roomId, text: '확인했어요, 이어서 진행해 주세요' });
     // 대기 중이던 요청을 중단한 상태(다시 보내기 버튼)
