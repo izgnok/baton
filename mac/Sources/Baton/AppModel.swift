@@ -319,8 +319,13 @@ final class AppModel {
             let type = p["type"]?.string
             let roomId = p["roomId"]?.int ?? p["state"]?["room"]?["id"]?.int ?? p["message"]?["roomId"]?.int
             if let roomId {
-                roomEvents[roomId, default: []].append(e)
-                if roomEvents[roomId, default: []].count > 500 { roomEvents[roomId]?.removeFirst(100) } // 안 열린 방의 알림이 쌓이지 않게
+                // 열린 방에는 바로 넘긴다. 개수 변화(onChange)로 넘기면 꺼낼 때마다 0 으로 돌아가 1→0→1 이 같은 값으로 보여
+                // 알림(예: 실행 끝남)이 다음 알림이 올 때까지 묶여 있었다
+                if let room = currentRoom, room.roomId == roomId { room.ingest([e]) }
+                else {
+                    roomEvents[roomId, default: []].append(e)
+                    if roomEvents[roomId, default: []].count > 500 { roomEvents[roomId]?.removeFirst(100) } // 안 열린 방의 알림이 쌓이지 않게
+                }
             }
             if let roomId { trackApproval(type: type, roomId: roomId, p) }
             if type == "room.state" {

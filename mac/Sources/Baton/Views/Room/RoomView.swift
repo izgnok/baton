@@ -53,9 +53,6 @@ struct RoomView: View {
             await model.start()
         }
         .onDisappear { if app.currentRoom === model { app.currentRoom = nil } }
-        .onChange(of: app.roomEvents[model.roomId]?.count ?? 0) {
-            model.ingest(app.takeRoomEvents(model.roomId))
-        }
         .onChange(of: app.connected) { old, new in
             if new && !old { Task { await model.load() } } // 연결이 돌아오면 다시 읽는다
         }
