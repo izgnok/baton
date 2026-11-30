@@ -69,6 +69,21 @@ CREATE TABLE IF NOT EXISTS messages (
   queued_at INTEGER,
   created_at INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS room_categories (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  position REAL NOT NULL,
+  collapsed INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS room_places (
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  room_id INTEGER NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
+  category_id INTEGER REFERENCES room_categories(id) ON DELETE SET NULL,
+  pinned INTEGER NOT NULL DEFAULT 0,
+  position REAL NOT NULL DEFAULT 0,
+  PRIMARY KEY (user_id, room_id)
+);
 `;
 
 /**

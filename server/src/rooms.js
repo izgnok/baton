@@ -169,6 +169,7 @@ export function leaveRoom(db, userId, roomId) {
     const r = roomRow(db, roomId);
     if (!isMember(db, userId, roomId)) throw new Error('NOT_FOUND');
     db.prepare('DELETE FROM room_members WHERE room_id = ? AND user_id = ?').run(roomId, userId);
+    db.prepare('DELETE FROM room_places WHERE room_id = ? AND user_id = ?').run(roomId, userId);
     if (r.owner_id !== userId) return;
     const next = db.prepare(
       'SELECT user_id FROM room_members WHERE room_id = ? ORDER BY joined_at, user_id LIMIT 1',
@@ -215,9 +216,75 @@ export function deleteRoom(db, userId, roomId) {
 
 export function listRooms(db, userId) {
   return db.prepare(
-    `SELECT r.* FROM rooms r JOIN room_members m ON m.room_id = r.id
+    `SELECT r.*, COALESCE(p.pinned, 0) AS p_pinned, p.category_id AS p_category, COALESCE(p.position, 0) AS p_position,
+       COALESCE((SELECT MAX(created_at) FROM messages WHERE room_id = r.id), r.created_at) AS last_activity
+     FROM rooms r JOIN room_members m ON m.room_id = r.id
+     LEFT JOIN room_places p ON p.room_id = r.id AND p.user_id = ?
      WHERE m.user_id = ? ORDER BY r.created_at DESC, r.id DESC`,
-  ).all(userId).map(toRoom);
+  ).all(userId, userId).map((r) => ({
+    ...toRoom(r), pinned: r.p_pinned !== 0, categoryId: r.p_category, position: r.p_position, lastActivityAt: r.last_activity,
+  }));
+}
+
+const toCategory = (c) => c && ({ id: c.id, name: c.name, position: c.position, collapsed: c.collapsed !== 0 });
+const ownCategory = (db, userId, id) => {
+  const c = db.prepare('SELECT * FROM room_categories WHERE id = ? AND user_id = ?').get(id, userId);
+  if (!c) throw new Error('NOT_FOUND');
+  return c;
+};
+function categoryName(v) {
+  const s = text(v);
+  if (s.length > 40) throw new Error('INVALID_INPUT');
+  return s;
+}
+const finite = (v) => {
+  if (typeof v !== 'number' || !Number.isFinite(v)) throw new Error('INVALID_INPUT');
+  return v;
+};
+
+export function listCategories(db, userId) {
+  return db.prepare('SELECT * FROM room_categories WHERE user_id = ? ORDER BY position, id').all(userId).map(toCategory);
+}
+
+export function createCategory(db, userId, { name }) {
+  name = categoryName(name);
+  const max = db.prepare('SELECT MAX(position) AS m FROM room_categories WHERE user_id = ?').get(userId).m;
+  const id = Number(db.prepare('INSERT INTO room_categories (user_id, name, position) VALUES (?, ?, ?)')
+    .run(userId, name, (max ?? 0) + 1).lastInsertRowid);
+  return toCategory(ownCategory(db, userId, id));
+}
+
+export function updateCategory(db, userId, id, { name, collapsed, position }) {
+  const c = ownCategory(db, userId, id);
+  if (collapsed !== undefined && typeof collapsed !== 'boolean') throw new Error('INVALID_INPUT');
+  db.prepare('UPDATE room_categories SET name = ?, collapsed = ?, position = ? WHERE id = ?').run(
+    name === undefined ? c.name : categoryName(name),
+    collapsed === undefined ? c.collapsed : Number(collapsed),
+    position === undefined ? c.position : finite(position),
+    id,
+  );
+  return toCategory(ownCategory(db, userId, id));
+}
+
+export function deleteCategory(db, userId, id) {
+  ownCategory(db, userId, id);
+  db.prepare('DELETE FROM room_categories WHERE id = ?').run(id); // 안의 방은 category_id 가 비어 분류 안 됨
+}
+
+/** 내 목록에서 이 방의 자리(고정·카테고리·순서). 행이 없으면 만든다 */
+export function placeRoom(db, userId, roomId, { pinned, categoryId, position }) {
+  if (!isMember(db, userId, roomId)) throw new Error('FORBIDDEN');
+  if (typeof pinned !== 'boolean') throw new Error('INVALID_INPUT');
+  position = finite(position);
+  if (categoryId !== null) {
+    if (!Number.isInteger(categoryId)) throw new Error('INVALID_INPUT');
+    ownCategory(db, userId, categoryId);
+  }
+  db.prepare(
+    `INSERT INTO room_places (user_id, room_id, category_id, pinned, position) VALUES (?, ?, ?, ?, ?)
+     ON CONFLICT (user_id, room_id) DO UPDATE SET category_id = excluded.category_id,
+       pinned = excluded.pinned, position = excluded.position`,
+  ).run(userId, roomId, categoryId, Number(pinned), position);
 }
 
 export function getRoomState(db, userId, roomId) {

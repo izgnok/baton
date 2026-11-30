@@ -410,3 +410,65 @@ test('fork: 레포 브랜치 3개·코드 상태를 새 레포 id 로 복사하�
   // 원래 방은 그대로
   assert.deepEqual(R.getRoomState(db, a, room.id).repos.map((r) => [r.id, r.code !== null]), [[one.id, true], [two.id, false]]);
 });
+
+test('카테고리: 만들기·이름·접힘·순서, 남의 것은 NOT_FOUND, 이름 검사', () => {
+  const { db, ids: [a, b] } = setup();
+  const c1 = R.createCategory(db, a, { name: ' 채용 ' });
+  const c2 = R.createCategory(db, a, { name: '개인' });
+  assert.deepEqual([c1.name, c1.position, c2.position], ['채용', 1, 2]);
+  assert.equal(R.createCategory(db, b, { name: '내 것' }).position, 1);
+  const u = R.updateCategory(db, a, c2.id, { name: '개인', collapsed: true, position: 0.5 });
+  assert.deepEqual([u.collapsed, u.position], [true, 0.5]);
+  assert.deepEqual(R.listCategories(db, a).map((c) => c.id), [c2.id, c1.id]);
+  assert.throws(() => R.updateCategory(db, b, c1.id, { name: 'x' }), { message: 'NOT_FOUND' });
+  assert.throws(() => R.deleteCategory(db, b, c1.id), { message: 'NOT_FOUND' });
+  assert.throws(() => R.createCategory(db, a, { name: ' ' }), { message: 'INVALID_INPUT' });
+  assert.throws(() => R.createCategory(db, a, { name: 'x'.repeat(41) }), { message: 'INVALID_INPUT' });
+  assert.equal(R.createCategory(db, a, { name: 'x'.repeat(40) }).name.length, 40);
+});
+
+test('place: 고정·카테고리·순서가 목록에 실리고, 남의 카테고리는 거절', () => {
+  const { db, ids: [a, b, c] } = setup();
+  const room = R.createRoom(db, a, { name: '방' });
+  R.joinRoom(db, b, { inviteCode: room.inviteCode });
+  const c1 = R.createCategory(db, a, { name: '채용' });
+  const bc = R.createCategory(db, b, { name: '남의' });
+  R.placeRoom(db, a, room.id, { pinned: true, categoryId: c1.id, position: 2 });
+  const pick = (u) => { const r = R.listRooms(db, u)[0]; return { pinned: r.pinned, categoryId: r.categoryId, position: r.position }; };
+  assert.deepEqual(pick(a), { pinned: true, categoryId: c1.id, position: 2 });
+  assert.deepEqual(pick(b), { pinned: false, categoryId: null, position: 0 });
+  assert.throws(() => R.placeRoom(db, a, room.id, { pinned: false, categoryId: bc.id, position: 1 }), { message: 'NOT_FOUND' });
+  assert.throws(() => R.placeRoom(db, c, room.id, { pinned: false, categoryId: null, position: 1 }), forbidden);
+  R.placeRoom(db, a, room.id, { pinned: false, categoryId: null, position: 1 }); // 다시 놓기(UPSERT)
+  assert.deepEqual(pick(a), { pinned: false, categoryId: null, position: 1 });
+});
+
+test('카테고리를 지우면 안의 방은 분류 안 됨', () => {
+  const { db, ids: [a] } = setup();
+  const room = R.createRoom(db, a, { name: '방' });
+  const c1 = R.createCategory(db, a, { name: '채용' });
+  R.placeRoom(db, a, room.id, { pinned: false, categoryId: c1.id, position: 1 });
+  R.deleteCategory(db, a, c1.id);
+  assert.equal(R.listRooms(db, a)[0].categoryId, null);
+  assert.deepEqual(R.listCategories(db, a), []);
+});
+
+test('방을 나가면 자리 기록도 지운다', () => {
+  const { db, ids: [a, b] } = setup();
+  const room = R.createRoom(db, a, { name: '방' });
+  R.joinRoom(db, b, { inviteCode: room.inviteCode });
+  const c1 = R.createCategory(db, b, { name: '채용' });
+  R.placeRoom(db, b, room.id, { pinned: true, categoryId: c1.id, position: 3 });
+  R.leaveRoom(db, b, room.id);
+  R.joinRoom(db, b, { inviteCode: room.inviteCode });
+  const r = R.listRooms(db, b)[0];
+  assert.deepEqual([r.pinned, r.categoryId], [false, null]);
+});
+
+test('lastActivityAt: 메시지 없으면 만든 시각, 있으면 마지막 메시지 시각', () => {
+  const { db, ids: [a] } = setup();
+  const room = R.createRoom(db, a, { name: '방' });
+  assert.equal(R.listRooms(db, a)[0].lastActivityAt, room.createdAt);
+  db.prepare("INSERT INTO messages (room_id, user_id, kind, body, created_at) VALUES (?, ?, 'chat', 'x', 5000)").run(room.id, a);
+  assert.equal(R.listRooms(db, a)[0].lastActivityAt, 5000);
+});
