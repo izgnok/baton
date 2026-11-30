@@ -78,7 +78,7 @@ final class PreviewState {
     private func show(_ d: Data) {
         data = d
         edit = PreviewEdit.state(kind: kind, data: d)
-        content = Self.content(kind: kind, data: d)
+        content = VisualPage.isOutputsHTML(path) ? .html(VisualPage.html(path: path, data: d)) : Self.content(kind: kind, data: d)
         version += 1
     }
 
@@ -321,7 +321,7 @@ struct PreviewView: View {
                     .padding(16)
                 }
             case .html(let html)?:
-                SafeHTMLView(html: html)
+                if VisualPage.isOutputsHTML(state.path) { VisualHTMLView(html: html) } else { SafeHTMLView(html: html) }
             case .plain(let text, let cut)?:
                 VStack(alignment: .leading, spacing: 8) {
                     MonoTextView(text: text)

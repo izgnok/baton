@@ -188,6 +188,8 @@ final class RoomModel {
     /// items 가 바뀔 때마다 올라간다(채팅이 맨 아래로 갈지 정한다)
     private(set) var version = 0
     var stick = false
+    /// 공유 파일이 바뀔 때마다 올라간다(답 안 시각화 카드가 다시 읽는다)
+    private(set) var sharedVersion = 0
     /// 서버에 더 오래된 메시지가 남았는지(채팅 맨 위에서 이어 불러온다)
     private(set) var hasMore = false
     private(set) var loadingOlder = false
@@ -384,6 +386,7 @@ final class RoomModel {
     // MARK: 공유 파일
 
     private func sharedChanged() {
+        sharedVersion += 1
         composer.invalidateShared()
         if tab == "shared" { Task { await loadShared() } } else { shared = nil }
     }

@@ -33,6 +33,8 @@ const MD_FIND = [
 const MD_DONE = [
   '정리해서 @outputs/정리.md 에 남겼어요. 재시도 정책도 같이 볼까요?',
   '',
+  '@outputs/응답시간.html',
+  '',
   '참고로 <img src=x onerror=alert(1)> 같은 태그는 실행되지 않고 글자로 보여요.',
 ].join('\n');
 const MD_SUMMARY = [
@@ -69,8 +71,19 @@ const DIFF = [
 const HTML_REPORT = `<!doctype html><html><head><meta charset="utf-8"><style>
 body{font-family:sans-serif;padding:24px;color:#191F28}h1{color:#3182F6}.card{background:#F2F4F6;border-radius:16px;padding:16px;margin-top:12px}
 </style></head><body><h1>결제 타임아웃 보고서</h1><div class="card">평균 응답 3.2초, 상위 1% 는 5초 초과</div>
-<div class="card">이 카드 아래에 스크립트가 있어도 실행되지 않아요</div>
+<div class="card">밖에서 올린 HTML 이라 아래 스크립트는 실행되지 않아요</div>
 <script>document.body.append('스크립트가 실행됨')</script></body></html>`;
+
+// 답 안 시각화 카드: 스크립트로 그린 막대(캡처는 네트워크 없이 돌아야 해서 라이브러리 없이)
+const HTML_CHART = `<!doctype html><html><head><meta charset="utf-8"><style>
+body{margin:0;padding:16px;font-family:-apple-system,sans-serif;color:#2B2925;background:transparent}
+@media (prefers-color-scheme:dark){body{color:#ECE8E1}}
+h3{margin:0 0 12px;font-size:14px}.row{display:flex;align-items:center;gap:8px;margin:6px 0;font-size:12px}
+.bar{height:14px;background:#2F6F5E;border-radius:3px}.n{width:56px}
+</style></head><body><h3>시간대별 평균 응답(초)</h3><div id="c"></div><script>
+const d=[['09시',1.8],['12시',3.2],['15시',2.6],['18시',4.1],['21시',2.2]];
+document.getElementById('c').innerHTML=d.map(([k,v])=>'<div class="row"><span class="n">'+k+'</span><div class="bar" style="width:'+(v*60)+'px" title="'+v+'초"></div><span>'+v+'</span></div>').join('');
+</script></body></html>`;
 
 function git(args, cwd) {
   const who = { GIT_AUTHOR_NAME: 'cap', GIT_AUTHOR_EMAIL: 'cap@example.com', GIT_COMMITTER_NAME: 'cap', GIT_COMMITTER_EMAIL: 'cap@example.com' };
@@ -241,7 +254,8 @@ export async function startCapture(outDir) {
           { path: 'inputs/서버-로그.txt', contentBase64: b64('2026-11-30 14:05:09 ERROR payment timeout after 5000ms\n') },
           { path: 'memory/INDEX.md', contentBase64: b64('- [결제 타임아웃](timeout.md) — 기본 5초\n') },
           { path: 'outputs/정리.md', contentBase64: b64(MD_SUMMARY) },
-          { path: 'outputs/report.html', contentBase64: b64(HTML_REPORT) },
+          { path: 'inputs/report.html', contentBase64: b64(HTML_REPORT) },
+          { path: 'outputs/응답시간.html', contentBase64: b64(HTML_CHART) },
         ],
       });
     });
@@ -300,6 +314,17 @@ export async function startCapture(outDir) {
     await handlers.sendMessage({ roomId, text: '@claude 표 말고 목록으로 정리해줘' });
     await sleep(300);
 
+    // 사이드바 배치: 고정 1개, 카테고리 2개(하나는 접힘), 분류 안 됨 1개
+    const place = (r, pinned, categoryId, position) => handlers.placeRoom({ roomId: r.id, pinned, categoryId, position });
+    const catWork = await handlers.createCategory({ name: '채용 플랫폼' });
+    const catMine = await handlers.createCategory({ name: '개인' });
+    await place(room, true, null, 1);
+    await place(await handlers.createRoom({ name: 'insight 정리' }), false, catWork.id, 1);
+    await place(await handlers.createRoom({ name: 'VOC 대응' }), false, catWork.id, 2);
+    await place(await handlers.createRoom({ name: '개인 메모' }), false, catMine.id, 1);
+    await handlers.updateCategory({ id: catMine.id, collapsed: true });
+    await handlers.createRoom({ name: '테스트' });
+
     const room03 = { roomId, tab: 'shared' };
     const now = Date.now();
     emit('usage', {
@@ -340,7 +365,7 @@ export async function startCapture(outDir) {
     };
     await reposScene('04-room-repos');
     await shoot(scene('05-shared-md', 'room', at('shared', { preview: 'outputs/정리.md' })));
-    await shoot(scene('06-shared-html', 'room', at('shared', { preview: 'outputs/report.html' })));
+    await shoot(scene('06-shared-html', 'room', at('shared', { preview: 'inputs/report.html' })));
     await shoot(scene('07-members', 'room', at('members')));
 
     // 자동완성 팝업: / 로 명령·스킬, @ 로 멤버·파일

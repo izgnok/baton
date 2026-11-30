@@ -59,6 +59,7 @@ final class CaptureDriver {
             await app.ensureUser()
             app.roomsLoaded = false
             app.claudeLoaded = false
+            app.roomsVersion += 1 // 사이드바가 이미 떠 있으면 다시 읽게 한다
             app.screen = .rooms
             for _ in 0..<50 where !(app.roomsLoaded && app.claudeLoaded) { try? await Task.sleep(for: .milliseconds(100)) }
         case "room":
@@ -144,6 +145,11 @@ final class CaptureDriver {
     /// 뷰를 1배율 비트맵으로 그린다. WKWebView 는 cacheDisplay 에 안 찍히므로 takeSnapshot 으로 얹는다
     private func render(_ view: NSView) async throws -> NSBitmapImageRep {
         view.layoutSubtreeIfNeeded()
+        // 답 안 시각화 카드처럼 웹뷰는 규칙 준비·불러오기·높이 맞춤이 늦게 끝난다 → 있으면 잠깐 기다린다
+        if !Self.webViews(in: view).isEmpty {
+            try? await Task.sleep(for: .milliseconds(1500))
+            view.layoutSubtreeIfNeeded()
+        }
         let b = view.bounds
         guard let rep = NSBitmapImageRep(
             bitmapDataPlanes: nil, pixelsWide: Int(b.width), pixelsHigh: Int(b.height), bitsPerSample: 8,

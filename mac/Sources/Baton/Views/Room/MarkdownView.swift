@@ -3,6 +3,8 @@ import SwiftUI
 /// 마크다운 블록을 SwiftUI 로 그린다. 제목 크기는 점검표 2.1(h1 17 · h2 15 · h3 15)
 struct MarkdownView: View {
     let blocks: [MarkdownBlock]
+    /// 미리보기 창처럼 방 모델이 없으면 @outputs 한 줄도 글로 그린다
+    @Environment(RoomModel.self) private var room: RoomModel?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -23,7 +25,11 @@ struct MarkdownView: View {
             Text(MarkdownStyle.apply(SharedMention.linked(text), size: 15, weight: level <= 2 ? .bold : .semibold, color: Theme.text, sizeOverride: level == 1 ? 17 : 15))
                 .lineSpacing(4)
         case .paragraph(let text):
-            Text(MarkdownStyle.apply(SharedMention.linked(text), size: 15, weight: .regular, color: Theme.text)).lineSpacing(5)
+            if let room, let v = VisualLine.match(String(text.characters)) {
+                VisualCard(room: room, path: v.path, kind: v.kind)
+            } else {
+                Text(MarkdownStyle.apply(SharedMention.linked(text), size: 15, weight: .regular, color: Theme.text)).lineSpacing(5)
+            }
         case .listItem(let ordered, let index, let depth, let text):
             HStack(alignment: .firstTextBaseline, spacing: 4) {
                 Text(ordered ? "\(index)." : (depth == 0 ? "•" : "◦"))
