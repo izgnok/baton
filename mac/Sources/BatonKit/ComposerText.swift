@@ -15,8 +15,13 @@ public enum ComposerText {
         return v.isEmpty ? "노력 · 내 설정" : "노력 \(Format.effortLabel(v))"
     }
 
-    /// 메뉴 맨 위 항목(비운 값 = 방 설정대로). label 은 방 설정 값의 이름
-    public static func followRoomOption(label: String) -> String { label.isEmpty ? "내 설정" : "방 설정대로 (\(label))" }
+    /// 메뉴 항목(값, 글). 방 설정 값은 이름 뒤에 "(기본값)" 을 붙이고 값을 비운다(고르면 방 설정을 따른다).
+    /// 방 설정이 비어 있으면 맨 위에 "내 Claude 설정 (기본값)"
+    public static func options(_ values: [String], roomDefault: String, label: (String) -> String) -> [(String, String)] {
+        if roomDefault.isEmpty { return [("", "내 Claude 설정 (기본값)")] + values.map { ($0, label($0)) } }
+        let list = values.contains(roomDefault) ? values : [roomDefault] + values
+        return list.map { $0 == roomDefault ? ("", "\(label($0)) (기본값)") : ($0, label($0)) }
+    }
 
     /// 내가 바꾼 상자에 붙는 툴팁
     public static func roomSettingHelp(model: String, effort: String) -> String {

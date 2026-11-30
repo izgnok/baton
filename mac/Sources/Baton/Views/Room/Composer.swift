@@ -155,14 +155,14 @@ struct Composer: View {
             ModeSwitch(mode: cm.mode, onPick: cm.setMode)
             PickMenu(
                 title: ComposerText.modelTitle(mine: mine.model, roomDefault: dM),
-                options: [("", ComposerText.followRoomOption(label: Format.modelLabel(dM)))] + modelOptions(mine.model).map { ($0, Format.modelLabel($0)) },
-                current: mine.model,
+                options: ComposerText.options(modelOptions(mine.model), roomDefault: dM, label: Format.modelLabel),
+                current: mine.model == dM ? "" : mine.model,
                 mine: !mine.model.isEmpty, help: help,
                 onPick: { model.saveMyModel(model: $0, effort: mine.effort) })
             PickMenu(
                 title: ComposerText.effortTitle(mine: mine.effort, roomDefault: dE),
-                options: [("", ComposerText.followRoomOption(label: Format.effortLabel(dE)))] + effortOptions(mine.effort).map { ($0, Format.effortLabel($0)) },
-                current: mine.effort,
+                options: ComposerText.options(effortOptions(mine.effort), roomDefault: dE, label: Format.effortLabel),
+                current: mine.effort == dE ? "" : mine.effort,
                 mine: !mine.effort.isEmpty, help: help,
                 onPick: { model.saveMyModel(model: mine.model, effort: $0) })
             PickMenu(
@@ -233,7 +233,7 @@ private struct ModeSwitch: View {
     }
 }
 
-/// 모델·노력·권한 선택 상자: 높이 24. 모델·노력은 첫 칸이 방 설정대로(빈 값). mine 이면 앞에 작은 점("내가 바꿈")
+/// 모델·노력·권한 선택 상자: 높이 24. 모델·노력은 방 설정 값에 "(기본값)"(빈 값). mine 이면 앞에 작은 점("내가 바꿈")
 struct PickMenu: View {
     let title: String
     let options: [(value: String, label: String)]

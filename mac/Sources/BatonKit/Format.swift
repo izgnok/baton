@@ -159,17 +159,6 @@ public enum Format {
         return "마지막 확인 \(same ? "" : "\(formatDate(ms).dropFirst(5)) ")\(formatTime(ms))"
     }
 
-    /// 멤버 연결 요약 줄(이름표 붙음): ["레포 a, b", "읽는 폴더 x", "Claude 로그인됨"]
-    public static func memberSummaryLines(_ st: MemberStatus?) -> [String] {
-        guard let st else { return ["아직 연결 정보가 없어요"] }
-        let list = { (a: [String]) in a.isEmpty ? "없음" : a.joined(separator: ", ") }
-        return ["레포 \(list(st.repos))", "읽는 폴더 \(list(st.readDirs))", st.claude ? "Claude 로그인됨" : "Claude 로그인 안 됨"]
-    }
-
-    /// "레포 a, b / 읽는 폴더 x / Claude 로그인됨"
-    public static func memberSummary(_ st: MemberStatus?) -> String {
-        memberSummaryLines(st).joined(separator: " / ")
-    }
 
     /// 모델 선택 목록(정확한 모델 ID). 새 모델이 나오면 여기만 고친다
     public static let models = ["claude-opus-5-5", "claude-fable-5-2", "claude-sonnet-5-5", "claude-haiku-5-5"]

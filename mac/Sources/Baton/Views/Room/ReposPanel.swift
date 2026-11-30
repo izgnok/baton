@@ -87,8 +87,6 @@ struct ReposPanel: View {
                     // 빈 상태도 카드 모양으로(점선 테두리 — 아직 없는 자리)
                     VStack(alignment: .leading, spacing: 4) {
                         Text("아직 레포가 없어요").typo(.uiStrong).foregroundStyle(Theme.text)
-                        Text(PanelText.noReposText).typo(.caption).foregroundStyle(Theme.sub)
-                            .lineLimit(3).fixedSize(horizontal: false, vertical: true)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(12)
@@ -148,18 +146,11 @@ struct ReposPanel: View {
     private var readDirsCard: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
-                Text("내 맥에서 함께 읽을 폴더").typo(.uiStrong).foregroundStyle(Theme.text).lineLimit(1)
+                Text("내 PC에서 읽을 폴더").typo(.uiStrong).foregroundStyle(Theme.text).lineLimit(1)
                 Spacer(minLength: 8)
                 Button("추가") { Task { await rm.addDir() } }
                     .buttonStyle(TextButtonStyle(color: Theme.accentText))
                     .help("Claude가 읽을 폴더를 골라요")
-            }
-            // 툴팁은 줄 전체에(작은 ⓘ 아이콘에만 걸면 거의 안 뜬다)
-            Text("내 요청에서만 읽어요(읽기 전용)").typo(.caption).foregroundStyle(Theme.sub).lineLimit(1)
-                .contentShape(Rectangle())
-                .help("내가 보낸 요청에서만 Claude가 읽어요(읽기만). 다른 사람 요청은 그 사람 맥에 등록한 폴더를 읽어요")
-            if rm.readDirs.isEmpty {
-                Text("아직 없어요").typo(.caption).foregroundStyle(Theme.sub)
             }
             ForEach(rm.readDirs, id: \.self) { d in
                 HStack(spacing: 8) {

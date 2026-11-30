@@ -26,8 +26,6 @@ struct SharedPanel: View {
             if shared.isEmpty {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("아직 공유된 파일이 없어요").typo(.ui).foregroundStyle(Theme.text)
-                    Text("Claude가 만든 문서나 이 폴더에 넣은 파일이 모두에게 공유돼요").typo(.caption).foregroundStyle(Theme.sub)
-                        .lineLimit(2).fixedSize(horizontal: false, vertical: true)
                 }
             } else {
                 VStack(alignment: .leading, spacing: 0) {

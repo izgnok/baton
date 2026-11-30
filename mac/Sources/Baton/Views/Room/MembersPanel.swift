@@ -96,7 +96,6 @@ struct MembersPanel: View {
         let mine = m.id == model.me
         let idx = Format.personIndex(m.id)
         let st = model.memberStatus[m.id]
-        let lines = Format.memberSummaryLines(st)
         return VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 8) {
                 Text(Format.initial(m.name)).font(Fonts.font(11, .bold)).foregroundStyle(mine ? Theme.onMine : Theme.onPerson)
@@ -109,16 +108,10 @@ struct MembersPanel: View {
                 }
                 Spacer(minLength: 0)
             }
-            // 이름표 붙은 짧은 줄, 각 한 줄 말줄임(MB1)
-            VStack(alignment: .leading, spacing: 2) {
-                ForEach(Array(lines.enumerated()), id: \.offset) { i, line in
-                    let off = st != nil && i == 2 && !st!.claude
-                    Text(line).typo(.caption).foregroundStyle(off ? Theme.warnText : Theme.sub)
-                        .lineLimit(1).truncationMode(.tail)
-                }
+            // 문제가 있을 때만 알린다
+            if let st, !st.claude {
+                Text("Claude 로그인 안 됨").typo(.caption).foregroundStyle(Theme.warnText).padding(.leading, 28)
             }
-            .padding(.leading, 28)
-            .help(Format.memberSummary(st))
         }
     }
 
@@ -129,8 +122,6 @@ struct MembersPanel: View {
         let dE = model.defaultEffort
         return VStack(alignment: .leading, spacing: 8) {
             Text("모델·노력").typo(.uiStrong).foregroundStyle(Theme.text)
-            Text("모두 이 설정으로 시작해요 · 입력창에서 나만 바꿀 수 있어요").typo(.caption).foregroundStyle(Theme.sub)
-                .lineLimit(2).fixedSize(horizontal: false, vertical: true)
             if model.isOwner {
                 HStack(spacing: 8) {
                     Text("모델").typo(.caption).foregroundStyle(Theme.sub).frame(width: 28, alignment: .leading)
@@ -182,8 +173,6 @@ struct MembersPanel: View {
                 Text("공개 방").typo(.ui).foregroundStyle(Theme.text)
             }
             .toggleStyle(.switch)
-            Text("켜 두면 초대 코드 없이 목록에서 참가할 수 있어요").typo(.caption).foregroundStyle(Theme.sub)
-                .lineLimit(2).fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 8) {
                 Button("초대 코드 바꾸기") {
                     Task { if (try? await model.req("regenerateInvite")) != nil { model.app.toast("초대 코드를 새로 만들었어요") } }

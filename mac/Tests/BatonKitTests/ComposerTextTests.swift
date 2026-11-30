@@ -13,9 +13,13 @@ import Testing
     }
 
     @Test func followRoomOptionAndHelp() {
-        #expect(ComposerText.followRoomOption(label: "Opus 5.5") == "방 설정대로 (Opus 5.5)")
-        #expect(ComposerText.followRoomOption(label: "높음") == "방 설정대로 (높음)")
-        #expect(ComposerText.followRoomOption(label: "") == "내 설정")
+        let label = { (v: String) in v.uppercased() }
+        let o = ComposerText.options(["a", "b"], roomDefault: "b", label: label)
+        #expect(o.map(\.0) == ["a", ""] && o.map(\.1) == ["A", "B (기본값)"])
+        let extra = ComposerText.options(["a"], roomDefault: "z", label: label)
+        #expect(extra.map(\.0) == ["", "a"] && extra.map(\.1) == ["Z (기본값)", "A"])
+        let none = ComposerText.options(["a"], roomDefault: "", label: label)
+        #expect(none.map(\.0) == ["", "a"] && none.map(\.1) == ["내 Claude 설정 (기본값)", "A"])
         #expect(ComposerText.roomSettingHelp(model: "claude-opus-5-5", effort: "high") == "방 설정: Opus 5.5 · 높음")
         #expect(ComposerText.roomSettingHelp(model: "", effort: "") == "방 설정: 내 Claude 설정")
     }

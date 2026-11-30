@@ -46,12 +46,7 @@ import Testing
         #expect(Format.createdText(at(27, 9, 0)) == "11월 27일에 만들었어요")
     }
 
-    @Test func memberSummaryAndLabels() {
-        // 바뀐 기대값: 4장 형식(이름표 줄, "읽는 폴더", "Claude 로그인됨/안 됨")
-        #expect(Format.memberSummary(.init(repos: ["a", "b"], readDirs: ["x"], claude: true)) == "레포 a, b / 읽는 폴더 x / Claude 로그인됨")
-        #expect(Format.memberSummary(.init(repos: [], readDirs: [], claude: false)) == "레포 없음 / 읽는 폴더 없음 / Claude 로그인 안 됨")
-        #expect(Format.memberSummaryLines(.init(repos: ["a"], readDirs: [], claude: true)) == ["레포 a", "읽는 폴더 없음", "Claude 로그인됨"])
-        #expect(Format.memberSummary(nil) == "아직 연결 정보가 없어요")
+    @Test func modelLabels() {
         #expect([Format.modelLabel("opus"), Format.modelLabel("claude-x-1"), Format.modelLabel("")] == ["Opus(최신)", "claude-x-1", ""])
         #expect([Format.modelLabel("claude-opus-5-5"), Format.modelLabel("claude-fable-5-2"), Format.modelLabel("claude-haiku-5-5-20261101")]
             == ["Opus 5.5", "Fable 5.2", "Haiku 5.5"])
