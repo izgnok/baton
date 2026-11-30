@@ -3,10 +3,9 @@ import Testing
 @testable import BatonKit
 
 @Suite struct PanelTextTests {
-    @Test func keptNote() {
-        #expect(PanelText.keptNote("방을 삭제했어요", kept: []) == "방을 삭제했어요")
-        let note = PanelText.keptNote("방에서 나왔어요", kept: [.init(name: "api", reason: "DIRTY"), .init(name: "web", reason: "X")])
-        #expect(note == "방에서 나왔어요. 방 작업 폴더 api(커밋 안 한 변경), web(X)는 남겨 뒀어요")
+    @Test func keptWorktreesNote() {
+        let note = PanelText.keptWorktreesNote([.init(name: "api", reason: "DIRTY"), .init(name: "web", reason: "X")])
+        #expect(note == "방 작업 폴더 api(커밋 안 한 변경), web(X)는 남겨 뒀어요")
     }
 
     @Test func publicRoomAndForkTexts() {

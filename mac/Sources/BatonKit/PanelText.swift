@@ -16,11 +16,9 @@ public enum PanelText {
         public init(name: String, reason: String) { self.name = name; self.reason = reason }
     }
 
-    /// 방 나가기·삭제 결과: 남겨 둔 작업 폴더가 있으면 안내를 붙인다
-    public static func keptNote(_ text: String, kept: [Kept]) -> String {
-        guard !kept.isEmpty else { return text }
-        let list = kept.map { "\($0.name)(\(keptText($0.reason)))" }.joined(separator: ", ")
-        return "\(text). 방 작업 폴더 \(list)는 남겨 뒀어요"
+    /// 나가거나 지운 방의 작업 폴더 중 남겨 둔 것(뒤에서 정리한 결과)
+    public static func keptWorktreesNote(_ kept: [Kept]) -> String {
+        "방 작업 폴더 \(kept.map { "\($0.name)(\(keptText($0.reason)))" }.joined(separator: ", "))는 남겨 뒀어요"
     }
 
     /// "멤버 n명" (방 머리줄·공개 방 카드)

@@ -432,6 +432,13 @@ export function createService({ emit, relaunch }) {
     return kept;
   }
 
+  // 나가거나 지운 방의 작업 폴더는 뒤에서 지운다(큰 레포는 오래 걸려 화면이 기다리지 않게). 남겨 둔 것만 알린다
+  function cleanInBackground(roomId, repos) {
+    cleanWorktrees(roomId, repos)
+      .then((kept) => { if (kept.length) toRenderer('rooms:event', { type: 'local.worktreesKept', roomId, kept }); })
+      .catch((e) => console.error('작업 폴더 정리 실패', e));
+  }
+
   // 폴더 열기는 방 작업 폴더나 내가 연결한 원본 폴더만 허용한다
   function openableDir(p) {
     if (typeof p !== 'string' || !path.isAbsolute(p)) return false;
@@ -489,7 +496,7 @@ export function createService({ emit, relaunch }) {
     leaveRoom: async (a) => {
       const repos = (await stateOf(a.roomId).catch(() => null))?.repos ?? [];
       await req(MSG.ROOM_LEAVE, a);
-      return { keptWorktrees: await cleanWorktrees(a.roomId, repos) };
+      cleanInBackground(a.roomId, repos);
     },
     openRoom: async (a) => {
       const data = await req(MSG.ROOM_OPEN, a);
@@ -514,7 +521,7 @@ export function createService({ emit, relaunch }) {
     deleteRoom: async (a) => {
       const repos = (await stateOf(a.roomId).catch(() => null))?.repos ?? [];
       await req(MSG.ROOM_DELETE, a);
-      return { keptWorktrees: await cleanWorktrees(a.roomId, repos) };
+      cleanInBackground(a.roomId, repos);
     },
     sendMessage: (a) => req(MSG.CHAT_SEND, a),
     retry: (a) => req(MSG.REQUEST_RETRY, a),

@@ -195,22 +195,24 @@ struct MembersPanel: View {
 
     // MARK: 나가기·삭제
 
-    private func kept(_ r: JSON) -> [PanelText.Kept] {
-        (r["keptWorktrees"]?.array ?? []).map { PanelText.Kept(name: $0["name"]?.string ?? "", reason: $0["reason"]?.string ?? "") }
-    }
-
+    // 서버가 받으면 바로 목록으로 간다(작업 폴더 정리는 코어가 뒤에서 하고 남긴 것만 따로 알림). 두 번 눌러도 한 번만
     private func deleteRoom() async {
+        guard !model.leaving else { return }
         model.leaving = true
         do {
-            let r = try await model.req("deleteRoom")
-            model.app.toast(PanelText.keptNote("방을 삭제했어요", kept: kept(r)))
+            _ = try await model.req("deleteRoom")
+            model.app.toast("방을 삭제했어요")
             model.app.screen = .rooms
         } catch { model.leaving = false }
     }
 
     private func leaveRoom() async {
-        guard let r = try? await model.req("leaveRoom") else { return }
-        model.app.toast(PanelText.keptNote("방에서 나왔어요", kept: kept(r)))
-        model.app.screen = .rooms
+        guard !model.leaving else { return }
+        model.leaving = true
+        do {
+            _ = try await model.req("leaveRoom")
+            model.app.toast("방에서 나왔어요")
+            model.app.screen = .rooms
+        } catch { model.leaving = false }
     }
 }

@@ -322,6 +322,9 @@ final class AppModel {
                 roomsVersion += 1
             } else if type == "room.delete" || type == "rooms.changed" {
                 roomsVersion += 1
+            } else if type == "local.worktreesKept" {
+                let kept = (p["kept"]?.array ?? []).map { PanelText.Kept(name: $0["name"]?.string ?? "", reason: $0["reason"]?.string ?? "") }
+                toast(PanelText.keptWorktreesNote(kept))
             }
         case "approval:ask":
             guard let r = ApprovalRequest(p) else { break }
