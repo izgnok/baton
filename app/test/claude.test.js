@@ -191,6 +191,96 @@ test('슬래시 명령은 예전처럼 텍스트로 넣고 끼워 넣기 함수�
   assert.equal(called, false);
 });
 
+// --- 백그라운드 작업·제어 요청: 이벤트를 흘리고 제어 요청에 답하는 가짜 claude (테스트가 직접 만든다) ---
+const BG_FAKE_SRC = `#!/usr/bin/env node
+import fs from 'node:fs';
+import readline from 'node:readline';
+const out = (o) => process.stdout.write(JSON.stringify(o) + '\\n');
+const E = (k) => JSON.parse(process.env[k] ?? '[]');
+let first = true;
+readline.createInterface({ input: process.stdin }).on('line', (line) => {
+  const m = JSON.parse(line);
+  if (m.type === 'user' && first) {
+    first = false;
+    out({ type: 'user', uuid: m.uuid, isReplay: true, message: m.message });
+    E('FAKE_PRE').forEach(out);
+  } else if (m.type === 'control_request') {
+    fs.appendFileSync(process.env.FAKE_CTL_LOG, line + '\\n');
+    const id = m.request_id;
+    if (process.env.FAKE_CTL === 'ok') {
+      out({ type: 'control_response', response: { subtype: 'success', request_id: id, response: { stopped: true } } });
+      E('FAKE_AFTER_STOP').forEach(out);
+    } else if (process.env.FAKE_CTL === 'error') {
+      out({ type: 'control_response', response: { subtype: 'error', request_id: id, error: 'no such task' } });
+    }
+  }
+}).on('close', () => process.exit(0));
+`;
+const SID_EV = { session_id: SID };
+const RESULT = { type: 'result', subtype: 'success', is_error: false, result: 'ok', permission_denials: [], ...SID_EV };
+const bgChanged = (...tasks) => ({ type: 'system', subtype: 'background_tasks_changed', tasks, ...SID_EV });
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+async function waitFor(cond, ms = 3000) {
+  for (const t = Date.now(); !cond(); await sleep(20)) if (Date.now() - t > ms) throw new Error('waitFor 시간 초과');
+}
+
+// 백그라운드 가짜 claude 로 실행한다. 반환 값의 finished 는 실행이 끝났는지, ctl 은 제어 요청 함수다
+function runBg({ pre, afterStop = [], ctl = 'ok', ...opts }) {
+  const bin = path.join(tmp, 'fake-bg-claude.mjs');
+  fs.writeFileSync(bin, BG_FAKE_SRC, { mode: 0o755 });
+  const log = path.join(tmp, `ctl-${Math.random().toString(36).slice(2)}.log`);
+  fs.writeFileSync(log, '');
+  const events = [];
+  const h = { events, ctl: null, finished: false, log };
+  h.promise = runClaude({
+    cwd: tmp, prompt: 'hi', claudeBin: bin, onEvent: (e) => events.push(e), onControl: (fn) => { h.ctl = fn; },
+    env: { FAKE_PRE: JSON.stringify(pre), FAKE_AFTER_STOP: JSON.stringify(afterStop), FAKE_CTL: ctl, FAKE_CTL_LOG: log },
+    ...opts,
+  }).finally(() => { h.finished = true; });
+  h.requests = () => fs.readFileSync(log, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
+  return h;
+}
+const count = (events, type) => events.filter((e) => e.type === type).length;
+
+test('백그라운드가 남으면 result 에서 stdin 을 닫지 않고 rooms_answer_done 을 한 번, 다 끝난 뒤 result 에서 닫힌다', async () => {
+  const h = runBg({ pre: [bgChanged({ task_id: 't1', task_type: 'local_bash', description: 'dev' }), RESULT], afterStop: [bgChanged(), RESULT] });
+  await waitFor(() => count(h.events, 'rooms_answer_done') === 1);
+  await sleep(300);
+  assert.equal(h.finished, false); // stdin 이 열려 있어 가짜 claude 가 안 끝난다
+  // result 를 넘긴 뒤에 answer_done 이 온다
+  assert.deepEqual(h.events.map((e) => e.type).slice(-3), ['system', 'result', 'rooms_answer_done']);
+  assert.deepEqual(await h.ctl('stop_task', { task_id: 't1' }), { stopped: true });
+  const r = await h.promise; // 두 번째 result 에서 닫혀 끝난다
+  assert.equal(r.result, 'ok');
+  assert.equal(count(h.events, 'result'), 2);
+  assert.equal(count(h.events, 'rooms_answer_done'), 1);
+  assert.equal(count(h.events, 'control_response'), 0); // 제어 응답은 넘기지 않는다
+  assert.deepEqual(h.requests(), [{ type: 'control_request', request_id: 'ctl-1', request: { subtype: 'stop_task', task_id: 't1' } }]);
+});
+
+test('ambient 백그라운드는 세지 않는다 — result 에서 바로 닫히고 answer_done 도 없다', async () => {
+  const h = runBg({ pre: [bgChanged({ task_id: 'a', task_type: 'monitor_ws', description: 'live', ambient: true }), RESULT] });
+  await h.promise;
+  assert.equal(count(h.events, 'rooms_answer_done'), 0);
+});
+
+test('제어 요청: error 응답은 Error(error), 응답이 없으면 TIMEOUT, 끝난 뒤엔 NOT_RUNNING', async () => {
+  const h = runBg({ pre: [bgChanged({ task_id: 't1', task_type: 'local_bash', description: 'd' }), RESULT], ctl: 'error', idleCloseMs: 600 });
+  await waitFor(() => h.ctl && count(h.events, 'rooms_answer_done') === 1);
+  await assert.rejects(h.ctl('stop_task', { task_id: 'zz' }), { message: 'no such task' });
+  const silent = runBg({ pre: [bgChanged({ task_id: 't1', task_type: 'local_bash', description: 'd' }), RESULT], ctl: 'silent', idleCloseMs: 600, controlTimeoutMs: 100 });
+  await waitFor(() => silent.ctl && count(silent.events, 'rooms_answer_done') === 1);
+  await assert.rejects(silent.ctl('stop_task', { task_id: 't1' }), { message: 'TIMEOUT' });
+  await Promise.all([h.promise, silent.promise]); // 유휴 닫기로 끝난다
+  await assert.rejects(h.ctl('stop_task', { task_id: 't1' }), { message: 'NOT_RUNNING' });
+});
+
+test('유휴 닫기: 백그라운드가 남은 채 idleCloseMs 동안 새 이벤트가 없으면 stdin 을 닫아 끝난다', async () => {
+  const h = runBg({ pre: [bgChanged({ task_id: 't1', task_type: 'local_agent', description: 'd' }), RESULT], idleCloseMs: 300 });
+  await h.promise;
+  assert.equal(count(h.events, 'rooms_answer_done'), 1);
+});
+
 test('실제 claude (RUN_REAL_CLAUDE=1 일 때만)', { skip: !process.env.RUN_REAL_CLAUDE }, async () => {
   const r = await runClaude({ cwd: tmp, prompt: '답은 ok 한 단어로만.' });
   assert.ok(r.sessionId);

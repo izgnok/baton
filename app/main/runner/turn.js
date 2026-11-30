@@ -34,12 +34,13 @@ const isGitDir = (d) => fs.existsSync(path.join(d, '.git'));
  *   readDirs?: string[], repoIndex?: {path: string, name: string, remoteUrl: string}[],
  *   model?: string, effort?: string, permissionMode?: string, beforeClaude?: () => unknown, onRateLimit?: (ev: object) => void, onClaudeOutdated?: () => void,
  *   onInjectReady?: (inject: (text: string) => boolean) => void,
+ *   onControlReady?: (control: (subtype: string, payload?: object) => Promise<object>) => void,
  *   claudeBin?: string, heartbeatMs?: number, signal?: AbortSignal}} opts
  * @returns {Promise<{ok: boolean, error?: string}>}
  */
 export async function runTurn({
   runStart, roomState, roomRepoPaths, client, http, askUser, closeApproval, beforeSync,
-  lastApplied = {}, onCodeApplied, ensureSource, onTool, readDirs = [], repoIndex = [], model, effort, permissionMode = 'auto', beforeClaude, onRateLimit, onClaudeOutdated, onInjectReady, claudeBin, heartbeatMs = 10000, signal,
+  lastApplied = {}, onCodeApplied, ensureSource, onTool, readDirs = [], repoIndex = [], model, effort, permissionMode = 'auto', beforeClaude, onRateLimit, onClaudeOutdated, onInjectReady, onControlReady, claudeBin, heartbeatMs = 10000, signal,
 }) {
   const { requestId, roomId } = runStart;
   const send = (type, payload) => Promise.resolve().then(() => client.request(type, payload));
@@ -129,6 +130,7 @@ export async function runTurn({
       claudeBin,
       signal,
       onInject: onInjectReady, // 실행 중 끼워 넣기 함수(stdin 이 닫히면 false)
+      onControl: onControlReady, // 백그라운드 작업 멈추기·출력 읽기(stop_task·get_task_output)
       onEvent: (ev) => {
         // hook·init 은 화면에 필요 없다. 백그라운드 작업(셸·서브에이전트)의 시작·변화·끝남 알림만 통과
         if (ev.type === 'system' && !BACKGROUND_SYSTEM.has(ev.subtype)) return;

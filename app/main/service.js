@@ -38,6 +38,7 @@ export function createService({ emit, relaunch }) {
   const pending = new Map(); // 승인 id → {resolve, requestId}
   const runs = new Map(); // requestId → AbortController
   const injectors = new Map(); // requestId → 실행 중인 claude 에 글을 넣는 함수(실행이 끝나면 지운다)
+  const controllers = new Map(); // requestId → 실행 중인 claude 에 제어 요청을 보내는 함수
   const runningRooms = new Map(); // roomId → 이 PC 에서 실행 중인 요청 수
 
   const toRenderer = (channel, payload) => emit(channel, payload);
@@ -115,6 +116,7 @@ export function createService({ emit, relaunch }) {
         },
         onClaudeOutdated: () => { updateClaude('outdated'); },
         onInjectReady: (fn) => injectors.set(requestId, fn),
+        onControlReady: (fn) => controllers.set(requestId, fn),
         onRateLimit: (ev) => {
           const usage = mergeUsage(config.usage, ev, Date.now());
           if (!usage) return;
@@ -127,6 +129,7 @@ export function createService({ emit, relaunch }) {
     } finally {
       runs.delete(requestId);
       injectors.delete(requestId);
+      controllers.delete(requestId);
       const n = (runningRooms.get(roomId) ?? 1) - 1;
       if (n > 0) runningRooms.set(roomId, n); else runningRooms.delete(roomId);
       if (!n) {
@@ -142,6 +145,18 @@ export function createService({ emit, relaunch }) {
     let ok = false;
     try { ok = injectors.get(Number(requestId))?.(String(text), `inject-${Number(injectId)}`) === true; } catch { /* 못 넣었다고 알린다 */ }
     client?.request(MSG.RUN_INJECTED, { requestId, injectId, ok }).catch(() => {});
+  }
+
+  // 서버가 이 맥에서 도는 Claude 에 제어 요청(작업 멈추기·출력 읽기)을 보내라고 했다
+  async function handleControl({ controlId, requestId, subtype, taskId }) {
+    const fn = controllers.get(Number(requestId));
+    let reply;
+    if (!fn) reply = { controlId, ok: false, error: 'NOT_RUNNING' };
+    else {
+      try { reply = { controlId, ok: true, response: await fn(String(subtype), { task_id: String(taskId) }) }; }
+      catch (e) { reply = { controlId, ok: false, error: e?.message ?? 'CONTROL_FAILED' }; }
+    }
+    client?.request(MSG.RUN_CONTROL_RESULT, reply).catch(() => {});
   }
 
   function connectClient() {
@@ -175,6 +190,7 @@ export function createService({ emit, relaunch }) {
       if (m.type === MSG.RUN_START) return void handleRunStart(m.runStart);
       if (m.type === MSG.RUN_CANCEL) return void runs.get(Number(m.requestId))?.abort();
       if (m.type === MSG.RUN_INJECT) return void handleInject(m);
+      if (m.type === MSG.RUN_CONTROL) return void handleControl(m);
       toRenderer('rooms:event', m);
     });
   }
@@ -643,6 +659,8 @@ export function createService({ emit, relaunch }) {
     updateCategory: ({ id, ...rest }) => req(MSG.CATEGORY_UPDATE, { ...rest, categoryId: id }),
     deleteCategory: ({ id }) => req(MSG.CATEGORY_DELETE, { categoryId: id }),
     placeRoom: (a) => req(MSG.ROOM_PLACE, a),
+    stopTask: ({ requestId, taskId }) => req(MSG.TASK_STOP, { requestId, taskId }),
+    taskOutput: ({ requestId, taskId }) => req(MSG.TASK_OUTPUT, { requestId, taskId }),
     regenerateInvite: (a) => req(MSG.INVITE_REGENERATE, a),
     deleteRoom: async (a) => {
       const repos = (await stateOf(a.roomId).catch(() => null))?.repos ?? [];
