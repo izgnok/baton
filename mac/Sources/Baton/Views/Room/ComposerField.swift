@@ -165,7 +165,8 @@ struct ComposerField: NSViewRepresentable {
                 }
                 return true
             case #selector(NSResponder.insertTab(_:)):
-                if model.isOpen { model.choose(model.selected) } else { tv.window?.selectNextKeyView(nil) }
+                // 자동완성이 열려 있으면 고르기, 아니면 [Claude/사람] 전환
+                if model.isOpen { model.choose(model.selected) } else { model.setMode(model.mode == .claude ? .human : .claude) }
                 return true
             case #selector(NSResponder.moveDown(_:)):
                 guard model.isOpen else { return false }

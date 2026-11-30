@@ -127,6 +127,7 @@ private struct ModeSwitch: View {
         .padding(2)
         .background(RoundedRectangle(cornerRadius: Theme.radius).fill(Theme.card))
         .fixedSize()
+        .help("입력창에서 Tab 키로 바꿔요")
     }
 }
 
