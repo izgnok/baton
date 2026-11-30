@@ -377,14 +377,17 @@ export function createService({ emit, relaunch }) {
   }
 
   let usageAt = 0;
-  async function refreshUsage() {
-    if (process.env.BATON_SCREENSHOT || process.env.BATON_NO_BACKGROUND || Date.now() - usageAt < 60000) return;
+  // force: 화면의 새로고침 버튼(1분 제한 없이 바로). 못 읽으면 false
+  async function refreshUsage({ force = false } = {}) {
+    if (process.env.BATON_SCREENSHOT || process.env.BATON_NO_BACKGROUND) return false;
+    if (!force && Date.now() - usageAt < 60000) return false;
     usageAt = Date.now();
     const found = await fetchUsage().catch(() => undefined);
-    if (!found) return;
+    if (!found) return false;
     config = { ...config, usage: { ...config.usage, ...found, updatedAt: Date.now() } };
     saveConfig(config);
     toRenderer('usage', config.usage);
+    return true;
   }
   const sharedDirOf = (roomId) => path.join(roomDirOf(Number(roomId)), 'shared');
 
@@ -514,6 +517,10 @@ export function createService({ emit, relaunch }) {
     },
     setRoomSettings: (a) => req(MSG.ROOM_SETTINGS, a),
     getUsage: () => config.usage ?? null,
+    refreshUsage: async () => {
+      if (!await refreshUsage({ force: true })) throw new Error('USAGE_FAILED');
+      return config.usage;
+    },
     checkUpdate: () => updater.check(),
     applyUpdate: () => updater.apply(),
     renameRoom: (a) => req(MSG.ROOM_RENAME, a),

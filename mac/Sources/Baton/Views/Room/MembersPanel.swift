@@ -46,7 +46,7 @@ struct MembersPanel: View {
                              confirmLabel: "삭제", danger: true) { Task { await deleteRoom() } }
             case .leave:
                 ConfirmSheet(title: "방에서 나갈까요?",
-                             message: model.isOwner ? "방장이 나가면 먼저 들어온 멤버가 방장이 돼요" : "나간 뒤에도 초대 코드로 다시 들어올 수 있어요",
+                             message: model.isOwner ? "방장이 나가면 먼저 들어온 참여자가 방장이 돼요" : "나간 뒤에도 초대 코드로 다시 들어올 수 있어요",
                              confirmLabel: "나가기", danger: true) { Task { await leaveRoom() } }
             }
         }

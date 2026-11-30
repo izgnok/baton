@@ -5,11 +5,17 @@ struct UsageBars: View {
     let usage: UsageState?
     /// 방 머리줄용: 가로 두 칸, 마지막 확인 시각 없음
     var compact = false
+    /// 새로고침 버튼(없으면 안 보임)
+    var onRefresh: (() async -> Void)? = nil
+    @Local private var refreshing = false
 
     var body: some View {
         let rows: [(UsageKind, UsageWindow)] = [(.fiveHour, usage?.fiveHour), (.sevenDay, usage?.sevenDay)].compactMap { k, w in w.map { (k, $0) } }
         if rows.isEmpty {
-            Text("사용량을 아직 읽지 못했어요").typo(.caption).foregroundStyle(Theme.sub)
+            HStack(spacing: 4) {
+                Text("사용량을 아직 읽지 못했어요").typo(.caption).foregroundStyle(Theme.sub)
+                refreshButton
+            }
         } else if compact {
             HStack(spacing: 16) {
                 ForEach(rows, id: \.0) { kind, w in
@@ -19,6 +25,7 @@ struct UsageBars: View {
                     }
                     .frame(width: 172, alignment: .leading)
                 }
+                refreshButton.padding(.leading, -8)
             }
         } else {
             VStack(alignment: .leading, spacing: 8) {
@@ -28,11 +35,35 @@ struct UsageBars: View {
                         Bar(fraction: w.utilization, warn: Format.usageWarn(w))
                     }
                 }
-                if let at = usage?.updatedAt {
-                    Text(Format.usageChecked(at)).typo(.caption).foregroundStyle(Theme.sub)
+                HStack(spacing: 4) {
+                    if let at = usage?.updatedAt {
+                        Text(Format.usageChecked(at)).typo(.caption).foregroundStyle(Theme.sub)
+                    }
+                    refreshButton
                 }
             }
             .frame(width: 260, alignment: .leading)
+        }
+    }
+
+    @ViewBuilder private var refreshButton: some View {
+        if let onRefresh {
+            Button {
+                guard !refreshing else { return }
+                refreshing = true
+                Task { await onRefresh(); refreshing = false }
+            } label: {
+                Group {
+                    if refreshing { ProgressView().controlSize(.mini) }
+                    else { Image(systemName: "arrow.clockwise").font(.system(size: 11, weight: .semibold)) }
+                }
+                .frame(width: 20, height: 20)
+                .foregroundStyle(Theme.sub)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(refreshing)
+            .help("사용량을 지금 다시 읽어요")
         }
     }
 

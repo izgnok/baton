@@ -9,8 +9,9 @@ import Testing
     }
 
     @Test func publicRoomAndForkTexts() {
-        #expect(PanelText.memberCountText(1) == "멤버 1명")
-        #expect(PanelText.memberCountText(12) == "멤버 12명")
+        #expect(PanelText.memberCountText(1) == "참여자 1명")
+        #expect(PanelText.memberCountText(12) == "참여자 12명")
+        #expect(PanelText.peopleTabText(2) == "참여자(2)")
         #expect(PanelText.forkDefaultName("결제 개선") == "결제 개선 (갈래)")
         #expect(PanelText.publicToast(true) == "공개 방으로 바꿨어요")
         #expect(PanelText.publicToast(false) == "비공개 방으로 바꿨어요")

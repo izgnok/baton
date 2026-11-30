@@ -22,7 +22,10 @@ public enum PanelText {
     }
 
     /// "멤버 n명" (방 머리줄·공개 방 카드)
-    public static func memberCountText(_ n: Int) -> String { "멤버 \(n)명" }
+    public static func memberCountText(_ n: Int) -> String { "참여자 \(n)명" }
+
+    /// 오른쪽 패널 참여자 탭 이름 "참여자(n)"
+    public static func peopleTabText(_ n: Int) -> String { "참여자(\(n))" }
 
     /// 이 대화로 새 방 만들기 시트의 기본 이름
     public static func forkDefaultName(_ name: String) -> String { "\(name) (갈래)" }

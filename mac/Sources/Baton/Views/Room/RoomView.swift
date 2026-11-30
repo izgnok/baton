@@ -6,7 +6,7 @@ struct RoomView: View {
     @Local private var model: RoomModel
     @Local private var forkOpen = false
 
-    static let tabs = [("repos", "레포"), ("shared", "공유 파일"), ("members", "멤버")]
+    static let tabs = [("repos", "레포"), ("shared", "공유 파일"), ("members", "참여자")]
 
     init(app: AppModel, id: Int, tab: String, preview: String? = nil) {
         self.app = app
@@ -77,7 +77,7 @@ struct RoomView: View {
                     UsageBars.Bar(fraction: fraction, warn: fraction >= 0.8)
                 }
                 .frame(width: 150, alignment: .leading)
-                .help("방 멤버 모두 같은 대화를 이어 써서 같은 값이에요. 많이 차면 /compact 로 줄일 수 있어요")
+                .help("방 참여자 모두 같은 대화를 이어 써서 같은 값이에요. 많이 차면 /compact 로 줄일 수 있어요")
             } else {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(model.contextEmptyText).typo(.caption).foregroundStyle(Theme.sub).lineLimit(1)
@@ -86,8 +86,7 @@ struct RoomView: View {
                 .frame(width: 150, alignment: .leading)
                 .help("Claude가 이 방에서 답하면 그때부터 컨텍스트 크기가 보여요")
             }
-            UsageBars(usage: app.usage, compact: true)
-            Text(PanelText.memberCountText(model.memberCount)).typo(.ui).foregroundStyle(Theme.sub).fixedSize()
+            UsageBars(usage: app.usage, compact: true, onRefresh: { await app.refreshUsage() })
             moreMenu
         }
         .padding(.leading, 76) // 왼쪽 위 신호등 버튼 자리
@@ -102,9 +101,11 @@ struct RoomView: View {
             Image(systemName: "ellipsis").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.sub)
                 .frame(width: 24, height: 24).contentShape(Rectangle())
         }
-        .menuStyle(.borderlessButton)
+        // borderlessButton 은 직접 그린 모양(크기·색)을 무시해 점 하나처럼 보인다 → 버튼 스타일로 그대로 그린다
+        .menuStyle(.button)
+        .buttonStyle(.plain)
         .menuIndicator(.hidden)
-        .fixedSize()
+        .frame(width: 24, height: 24)
         .help("더 보기")
     }
 
@@ -116,7 +117,7 @@ struct RoomView: View {
                 ForEach(Self.tabs, id: \.0) { key, label in
                     let on = model.tab == key
                     Button { model.tab = key } label: {
-                        Text(label).typo(on ? .uiStrong : .ui).foregroundStyle(on ? Theme.text : Theme.sub)
+                        Text(key == "members" ? PanelText.peopleTabText(model.memberCount) : label).typo(on ? .uiStrong : .ui).foregroundStyle(on ? Theme.text : Theme.sub)
                             .padding(.horizontal, 12).frame(height: 43)
                             .overlay(alignment: .bottom) { Rectangle().fill(on ? Theme.primary : .clear).frame(height: 2) }
                             .contentShape(Rectangle())

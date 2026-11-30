@@ -123,7 +123,7 @@ struct RoomListView: View {
                     if let email = c.email {
                         Text(email).typo(.ui).foregroundStyle(Theme.sub).lineLimit(1).truncationMode(.middle)
                     }
-                    UsageBars(usage: app.usage).padding(.top, 8)
+                    UsageBars(usage: app.usage, onRefresh: { await app.refreshUsage() }).padding(.top, 8)
                 } else {
                     Text("Claude 로그인이 필요해요").typo(.heading).foregroundStyle(Theme.text)
                     Text("사람끼리 채팅만 할 수 있어요").typo(.ui).foregroundStyle(Theme.sub)

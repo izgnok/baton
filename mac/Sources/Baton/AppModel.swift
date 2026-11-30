@@ -248,6 +248,12 @@ final class AppModel {
         serverHost.start(node: node, source: URL(fileURLWithPath: source), loginPath: loginPath)
     }
 
+    /// 사용량 새로고침 버튼: 1분 제한 없이 바로 다시 읽는다(실패하면 토스트)
+    func refreshUsage() async {
+        if let u = try? await call("refreshUsage", timeout: .seconds(60), toast: false) { usage = UsageState(u) }
+        else { toast("사용량을 읽지 못했어요. 잠시 뒤 다시 해 주세요") }
+    }
+
     /// 코어가 뜬 뒤 처음 읽을 것: 사용량·업데이트(기다리지 않음)와 로그인 상태
     private func bootstrap() async {
         Task {

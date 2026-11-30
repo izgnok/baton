@@ -35,7 +35,7 @@ public enum Complete {
         public var caret: Int
     }
 
-    public static let sourceText = ["base": "기본", "user": "개인", "plugin": "플러그인", "project": "프로젝트", "member": "멤버", "shared": "공유", "repo": "레포"]
+    public static let sourceText = ["base": "기본", "user": "개인", "plugin": "플러그인", "project": "프로젝트", "member": "참여자", "shared": "공유", "repo": "레포"]
     public static let maxItems = 8
     public static let baseCommands = [Skill(name: "compact", description: "대화를 줄여요", source: "base")]
 
