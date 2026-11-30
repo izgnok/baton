@@ -62,6 +62,17 @@ import Testing
         #expect(Complete.slashSuggestions(skills: skills, query: "q").isEmpty)
     }
 
+    @Test func pasteAsImageOnlyWhenTextIsEmptyOrURL() {
+        #expect(Complete.pasteAsImage(text: nil))
+        #expect(Complete.pasteAsImage(text: "  \n"))
+        #expect(Complete.pasteAsImage(text: "https://files.slack.com/a/b.png"))
+        #expect(Complete.pasteAsImage(text: " file:///tmp/a.png\n"))
+        #expect(!Complete.pasteAsImage(text: "매출\t1200"))
+        #expect(!Complete.pasteAsImage(text: "이거 봐 https://x.com/a.png"))
+        #expect(!Complete.pasteAsImage(text: "hello"))
+        #expect(!Complete.pasteAsImage(text: "mailto:a@b.com"))
+    }
+
     @Test func slashSuggestionsShowAllSkills() {
         let skills = (1...30).map { Complete.Skill(name: "s\($0)", description: "", source: "user") }
         #expect(Complete.slashSuggestions(skills: skills, query: "").count == Complete.baseCommands.count + 30)

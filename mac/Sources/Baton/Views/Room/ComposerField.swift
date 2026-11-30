@@ -7,21 +7,23 @@ private final class FieldTextView: NSTextView {
     var onPasteFiles: (([URL]) -> Void)?
     var onPasteImage: ((Data) -> Void)?
 
-    /// ⌘V: Finder 에서 복사한 파일이나 클립보드 이미지(글이 없을 때)는 첨부로, 글은 기본 붙여넣기
+    /// ⌘V: Finder 에서 복사한 파일이나 클립보드 이미지(같이 온 글이 주소뿐일 때도)는 첨부로, 글은 기본 붙여넣기
     override func paste(_ sender: Any?) {
         let pb = NSPasteboard.general
         if let urls = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL], !urls.isEmpty {
             onPasteFiles?(urls)
-        } else if pb.string(forType: .string) == nil, let png = Self.clipboardPNG(pb) {
+        } else if Complete.pasteAsImage(text: pb.string(forType: .string)), let png = Self.clipboardPNG(pb) {
             onPasteImage?(png)
         } else {
             super.paste(sender)
         }
     }
 
+    /// PNG 는 그대로, 그 밖의 형식(TIFF·JPEG·HEIC·PDF 등)은 PNG 로 바꾼다
     private static func clipboardPNG(_ pb: NSPasteboard) -> Data? {
         if let d = pb.data(forType: .png) { return d }
-        guard let tiff = pb.data(forType: .tiff), let rep = NSBitmapImageRep(data: tiff) else { return nil }
+        guard pb.canReadObject(forClasses: [NSImage.self], options: nil), let img = NSImage(pasteboard: pb),
+              let tiff = img.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff) else { return nil }
         return rep.representation(using: .png, properties: [:])
     }
 

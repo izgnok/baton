@@ -166,6 +166,15 @@ public enum Complete {
     }
 
     /// 첨부 파일 한 개의 크기 상한(2GB)
+    /// 클립보드에 이미지와 함께 온 글이 없거나 주소 한 줄뿐이면 이미지로 붙인다(브라우저·Slack 의 이미지 복사).
+    /// 진짜 글이 있으면 글을 붙인다 — 엑셀·넘버스 셀 복사도 표 그림을 같이 싣는다
+    public static func pasteAsImage(text: String?) -> Bool {
+        let t = (text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if t.isEmpty { return true }
+        guard !t.contains(where: \.isWhitespace), let u = URL(string: t), let scheme = u.scheme?.lowercased() else { return false }
+        return ["http", "https", "file", "data"].contains(scheme)
+    }
+
     public static let maxAttachBytes = 2 * 1024 * 1024 * 1024
     public static let tooLargeText = "파일이 너무 커요(2GB 까지)"
 
