@@ -220,9 +220,38 @@ test('fork: 멤버만, 레포·멤버·기본값 복사, 방장=요청자, 안�
   assert.deepEqual(st.repos.map((r) => [r.name, r.remoteUrl, r.baseBranch]), [['r', 'git@h:a/r.git', 'dev']]);
   assert.notEqual(st.repos[0].id, R.getRoomState(db, a, room.id).repos[0].id);
   const msgs = db.prepare('SELECT user_id, kind, body FROM messages WHERE room_id = ?').all(f.id);
-  assert.deepEqual(msgs.map((m) => ({ ...m })), [{ user_id: null, kind: 'notice', body: '원래 방에서 갈라졌어요' }]);
+  assert.deepEqual(msgs.map((m) => ({ ...m })), [
+    { user_id: a, kind: 'chat', body: '옛 채팅' },
+    { user_id: null, kind: 'notice', body: '원래 방에서 갈라졌어요' },
+  ]);
   // 원래 방은 그대로
   assert.equal(R.getRoomState(db, a, room.id).room.claudeSessionId, 'S1');
+});
+
+test('fork: 끝난 요청·답·끼워 넣은 글은 부모를 새 id 로 바꿔 복사하고, 끝나지 않은 요청과 그 딸린 글은 뺀다', () => {
+  const { db, ids: [a] } = setup(1);
+  const room = R.createRoom(db, a, { name: '원래' });
+  const ins = (kind, body, status, requestId) => Number(db.prepare(
+    'INSERT INTO messages (room_id, user_id, kind, body, status, request_id, error, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, 1)',
+  ).run(room.id, a, kind, body, status, requestId, status === 'failed' ? 'FETCH_FAILED' : null).lastInsertRowid);
+  const done = ins('claude_request', '끝난 질문', 'done', null);
+  ins('claude_event', '{"e":1}', null, done);
+  ins('claude_request', '끼운 글', 'injected', done);
+  ins('claude_request', '실패', 'failed', null);
+  const run = ins('claude_request', '도는 중', 'running', null);
+  ins('claude_event', '{"e":2}', null, run);
+  ins('claude_request', '끼우는 중', 'injecting', run);
+  ins('claude_request', '대기', 'queued', null);
+
+  const f = R.forkRoom(db, a, room.id, { name: '갈래' });
+  const rows = db.prepare('SELECT id, body, status, request_id, error FROM messages WHERE room_id = ? ORDER BY id').all(f.id);
+  assert.deepEqual(rows.map((m) => m.body), ['끝난 질문', '{"e":1}', '끼운 글', '실패', '원래 방에서 갈라졌어요']);
+  const newDone = rows[0].id;
+  assert.notEqual(newDone, done);
+  assert.deepEqual([rows[1].request_id, rows[2].request_id, rows[2].status], [newDone, newDone, 'injected']);
+  assert.equal(rows[3].error, 'FETCH_FAILED');
+  // 원래 방은 그대로
+  assert.equal(db.prepare('SELECT COUNT(*) AS c FROM messages WHERE room_id = ?').get(room.id).c, 8);
 });
 
 test('fork: 세션 없는 방은 fork_pending 0, 파일 복사가 실패하면 방도 안 남는다', () => {

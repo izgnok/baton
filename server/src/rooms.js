@@ -109,7 +109,7 @@ export function listPublicRooms(db, userId) {
 }
 
 /**
- * 방 멤버가 이 방의 설정·멤버·대화 세션을 이어 받는 새 방을 만든다(방장=요청자, 채팅은 복사하지 않음).
+ * 방 멤버가 이 방의 설정·멤버·대화 세션·채팅 기록을 이어 받는 새 방을 만든다(방장=요청자).
  * copyFiles(새 방 id, 옛 레포 id → 새 레포 id Map) 는 같은 트랜잭션 안에서 불러 파일 복사가 실패하면 방도 만들어지지 않게 한다
  */
 export function forkRoom(db, userId, roomId, { name, copyFiles }) {
@@ -143,6 +143,18 @@ export function forkRoom(db, userId, roomId, { name, copyFiles }) {
         `INSERT INTO code_parts (repo_id, seq, prev_snapshot, snapshot, base_commit, size, created_at)
          SELECT ?, seq, prev_snapshot, snapshot, base_commit, size, created_at FROM code_parts WHERE repo_id = ?`,
       ).run(newId, r.id);
+    }
+    // 채팅 기록도 옮긴다. 아직 끝나지 않은 요청(과 그 답·끼워 넣은 글)은 원래 방에서 끝날 일이라 뺀다
+    const msgMap = new Map();
+    const copyMsg = db.prepare(
+      `INSERT INTO messages (room_id, user_id, kind, body, status, request_id, error, queued_at, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    );
+    for (const m of db.prepare('SELECT * FROM messages WHERE room_id = ? ORDER BY id').all(roomId)) {
+      if (['queued', 'running', 'injecting', 'held'].includes(m.status)) continue;
+      if (m.request_id != null && !msgMap.has(m.request_id)) continue; // 부모가 빠졌거나 다른 방 것
+      msgMap.set(m.id, Number(copyMsg.run(id, m.user_id, m.kind, m.body, m.status, m.request_id == null ? null : msgMap.get(m.request_id),
+        m.error, m.queued_at, m.created_at).lastInsertRowid));
     }
     db.prepare(
       "INSERT INTO messages (room_id, user_id, kind, body, created_at) VALUES (?, NULL, 'notice', ?, ?)",

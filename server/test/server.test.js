@@ -464,12 +464,12 @@ test('room.fork: 멤버만, 복사·방장·안내, 첫 실행은 fork 로 이�
   assert.deepEqual([f.name, f.ownerId, f.isPublic, f.defaultModel, f.defaultEffort, f.claudeSessionId, f.transcriptVersion],
     ['갈래', b.user.id, true, 'sonnet', 'low', SID1, 1]);
 
-  // 새 방 멤버 둘 모두 목록에 있고, 대화 원본·공유 파일이 복사됨, 안내 한 줄뿐
+  // 새 방 멤버 둘 모두 목록에 있고, 대화 원본·공유 파일·채팅 기록이 복사되고 끝에 안내 한 줄
   assert.equal((await A.ok(MSG.ROOM_LIST)).rooms.some((r) => r.id === f.id), true);
   const opened = await A.ok(MSG.ROOM_OPEN, { roomId: f.id });
   assert.deepEqual(opened.state.repos.map((r) => [r.name, r.baseBranch]), [['r', 'dev']]);
   assert.deepEqual(opened.state.members.map((m) => [m.name, m.isOwner]), [['fork-a', false], ['fork-b', true]]);
-  assert.deepEqual(opened.messages.map((m) => [m.kind, m.body]), [['notice', '원래 방 방에서 갈라졌어요']]);
+  assert.deepEqual(opened.messages.map((m) => [m.kind, m.body]), [['claude_request', '기억해'], ['notice', '원래 방 방에서 갈라졌어요']]);
   assert.equal(await (await get(`/rooms/${f.id}/transcript`, a.token)).text(), '{"t":"원본"}\n');
   assert.equal(await (await get(`/rooms/${f.id}/shared?path=memory%2FINDEX.md`, a.token)).text(), '# 목차');
 
