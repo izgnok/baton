@@ -1,18 +1,5 @@
 import SwiftUI
 
-struct RoomItem: Identifiable, Equatable {
-    let id: Int
-    let name: String
-    let createdAt: Double
-
-    init?(_ j: JSON) {
-        guard let id = j["id"]?.int else { return nil }
-        self.id = id
-        name = j["name"]?.string ?? ""
-        createdAt = j["createdAt"]?.number ?? 0
-    }
-}
-
 /// 내가 멤버가 아닌 공개 방(초대 코드 없이 참가)
 struct PublicRoomItem: Identifiable, Equatable {
     let id: Int
@@ -27,24 +14,18 @@ struct PublicRoomItem: Identifiable, Equatable {
     }
 }
 
-struct RoomListView: View {
+/// 방을 고르지 않았을 때 사이드바 오른쪽에 보이는 홈: Claude 사용량 · 참가할 수 있는 방 · 업데이트 확인 · 로그아웃
+struct HomeView: View {
     let app: AppModel
-    @Local private var rooms: [RoomItem] = []
     @Local private var publicRooms: [PublicRoomItem] = []
     @Local private var joining: Int?
-    @Local private var loaded = false
     @Local private var loginBusy = false
     @Local private var checking = false
-    @Local private var sheet: RoomSheet?
-
-    enum RoomSheet: Identifiable {
-        case create, join
-        var id: Int { self == .create ? 0 : 1 }
-    }
 
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 0) {
+                SidebarToggle(app: app)
                 Spacer()
                 if app.serverHost.state == .running {
                     Text("서버 실행 중").typo(.caption).foregroundStyle(Theme.successText).padding(.trailing, 6)
@@ -60,50 +41,19 @@ struct RoomListView: View {
                 .disabled(checking)
                 Button("로그아웃") { Task { await app.logout() } }.buttonStyle(.text)
             }
-            .padding(.horizontal, 20)
-            .padding(.top, 12)
+            .padding(.leading, app.sidebarOpen ? 16 : 76) // 사이드바를 닫으면 왼쪽 위 신호등 버튼 자리를 비운다
+            .padding(.trailing, 20)
+            .frame(height: 52)
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
-                    HStack(spacing: 8) {
-                        Text("채팅방").typo(.title).foregroundStyle(Theme.text)
-                        Spacer()
-                        Button("방 만들기") { sheet = .create }.buttonStyle(.baton(.primary, .regular))
-                        Button("초대 코드로 참가") { sheet = .join }.buttonStyle(.baton(.secondary, .regular))
-                    }
-                    .padding(.top, 8)
-                    .padding(.bottom, 16)
-
+                    Text("홈").typo(.title).foregroundStyle(Theme.text).padding(.top, 8).padding(.bottom, 16)
                     if let c = app.claude { claudeCard(c).padding(.bottom, 24) }
-                    roomList
-                    if !publicRooms.isEmpty { publicList.padding(.top, 32) }
+                    if !publicRooms.isEmpty { publicList }
                 }
                 .frame(maxWidth: 520)
                 .padding(.horizontal, 24)
                 .frame(maxWidth: .infinity)
-            }
-        }
-        .sheet(item: $sheet) { which in
-            switch which {
-            case .create:
-                FormSheet(
-                    title: "방 이름을 정해 주세요", submitLabel: "방 만들기",
-                    fields: [.init(id: "name", label: "방 이름", placeholder: "예: 결제 개선")],
-                    onSubmit: { v in
-                        let room = try await app.call("createRoom", .object(["name": .string(v["name"] ?? "")]), toast: false)
-                        app.toast("방을 만들었어요")
-                        if let id = room["id"]?.int { app.openRoom(id) }
-                    })
-            case .join:
-                FormSheet(
-                    title: "초대 코드를 입력해 주세요", submitLabel: "참가하기",
-                    fields: [.init(id: "code", label: "초대 코드", placeholder: "ABC123")],
-                    errors: ["NOT_FOUND": "초대 코드를 찾을 수 없어요"],
-                    onSubmit: { v in
-                        let room = try await app.call("joinRoom", .object(["inviteCode": .string(v["code"] ?? "")]), toast: false)
-                        app.toast("방에 참가했어요")
-                        if let id = room["id"]?.int { app.openRoom(id) }
-                    })
             }
         }
         .task(id: app.roomsVersion) { await load() }
@@ -158,36 +108,6 @@ struct RoomListView: View {
         }
     }
 
-    // MARK: 방 목록
-
-    @ViewBuilder
-    private var roomList: some View {
-        if loaded && rooms.isEmpty {
-            VStack(spacing: 4) {
-                Text("아직 참여 중인 방이 없어요")
-                Text("방을 만들거나 초대 코드로 참가해 보세요")
-            }
-            .typo(.ui).foregroundStyle(Theme.sub)
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 64)
-        } else {
-            VStack(spacing: 12) {
-                ForEach(rooms) { r in
-                    Button { app.openRoom(r.id) } label: {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(r.name).typo(.heading).foregroundStyle(Theme.text).lineLimit(1).truncationMode(.tail).help(r.name)
-                            Text(Format.createdText(r.createdAt)).typo(.caption).foregroundStyle(Theme.sub)
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .card()
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-        }
-    }
-
     // MARK: 참가할 수 있는 방
 
     private var publicList: some View {
@@ -231,10 +151,6 @@ struct RoomListView: View {
     private func load() async {
         if let j = try? await app.call("listRooms") {
             publicRooms = (j["publicRooms"]?.array ?? []).compactMap(PublicRoomItem.init)
-            rooms = (j["rooms"]?.array ?? []).compactMap(RoomItem.init)
-            for r in rooms { app.roomNames[r.id] = r.name }
         }
-        loaded = true
-        app.roomsLoaded = true
     }
 }

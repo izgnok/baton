@@ -638,6 +638,11 @@ export function createService({ emit, relaunch }) {
     checkUpdate: () => updater.check(),
     applyUpdate: () => updater.apply(),
     renameRoom: (a) => req(MSG.ROOM_RENAME, a),
+    // 사이드바 배치. 서버 메시지의 id 는 요청 번호라 카테고리 대상은 categoryId 로 보낸다
+    createCategory: (a) => req(MSG.CATEGORY_CREATE, a),
+    updateCategory: ({ id, ...rest }) => req(MSG.CATEGORY_UPDATE, { ...rest, categoryId: id }),
+    deleteCategory: ({ id }) => req(MSG.CATEGORY_DELETE, { categoryId: id }),
+    placeRoom: (a) => req(MSG.ROOM_PLACE, a),
     regenerateInvite: (a) => req(MSG.INVITE_REGENERATE, a),
     deleteRoom: async (a) => {
       const repos = (await stateOf(a.roomId).catch(() => null))?.repos ?? [];

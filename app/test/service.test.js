@@ -54,3 +54,35 @@ test('service: RUN_INJECT 를 받으면 실행 중 claude 에 글을 넣고 RUN_
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test('service: 카테고리·방 자리 처리기는 서버 메시지로 그대로 보낸다(대상은 categoryId)', { timeout: 30000 }, async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'baton-service-'));
+  process.env.BATON_HOME = path.join(tmp, 'home');
+  process.env.BATON_NO_BACKGROUND = '1';
+  const srv = await startServer({ port: 0, dataDir: path.join(tmp, 'data') });
+  const { createService } = await import('../main/service.js');
+  const service = createService({ emit: () => {}, relaunch: () => {} });
+  try {
+    await service.start();
+    const { handlers: h } = service;
+    await h.signup({ serverUrl: `http://localhost:${srv.port}`, email: 'a@x.com', password: 'password1', name: '가' });
+    const room = await h.createRoom({ name: '방' });
+    const cat = await h.createCategory({ name: '채용' });
+    await h.updateCategory({ id: cat.id, collapsed: true });
+    await h.placeRoom({ roomId: room.id, pinned: true, categoryId: cat.id, position: 1 });
+    const listed = await h.listRooms();
+    assert.deepEqual(listed.categories.map((c) => [c.name, c.collapsed]), [['채용', true]]);
+    assert.deepEqual([listed.rooms[0].pinned, listed.rooms[0].categoryId, listed.rooms[0].position], [true, cat.id, 1]);
+    await h.deleteCategory({ id: cat.id });
+    const after = await h.listRooms();
+    assert.equal(after.categories.length, 0);
+    assert.equal(after.rooms[0].categoryId, null); // 지운 카테고리의 방은 분류 안 됨
+  } finally {
+    service.stop();
+    service.getClient()?.close();
+    await sleep(100);
+    await srv.close();
+    for (const k of ['BATON_HOME', 'BATON_NO_BACKGROUND']) delete process.env[k];
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});

@@ -80,6 +80,10 @@ final class AppModel {
     var toastText: String?
     /// 방 목록을 다시 읽어야 할 때 올라간다(room.state·room.delete 알림)
     var roomsVersion = 0
+    /// 사이드바 열림. 이 맥에 기억한다(캡처 중에는 저장하지 않고 늘 열어 둔다)
+    var sidebarOpen: Bool = AppModel.savedSidebarOpen {
+        didSet { if !AppModel.capturing { UserDefaults.standard.set(sidebarOpen, forKey: "sidebarOpen") } }
+    }
     var roomNames: [Int: String] = [:]
     /// 방별 알림 보관. 방 화면(RoomModel)이 만들어지면 넘긴다
     var roomEvents: [Int: [CoreEvent]] = [:]
@@ -119,6 +123,11 @@ final class AppModel {
     @ObservationIgnored weak var currentRoom: RoomModel?
 
     static let defaultHome = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".baton")
+
+    private static var capturing: Bool { ProcessInfo.processInfo.environment["BATON_SCREENSHOT"] != nil }
+    private static var savedSidebarOpen: Bool {
+        capturing ? true : UserDefaults.standard.object(forKey: "sidebarOpen") as? Bool ?? true
+    }
 
     static var homeDir: URL {
         ProcessInfo.processInfo.environment["BATON_HOME"].map { URL(fileURLWithPath: $0) } ?? defaultHome
@@ -331,7 +340,7 @@ final class AppModel {
             if type == "room.state" {
                 if let id = p["state"]?["room"]?["id"]?.int, let name = p["state"]?["room"]?["name"]?.string { roomNames[id] = name }
                 roomsVersion += 1
-            } else if type == "room.delete" || type == "rooms.changed" {
+            } else if type == "room.delete" || type == "rooms.changed" || type == "places.changed" {
                 roomsVersion += 1
             } else if type == "local.worktreesKept" {
                 let kept = (p["kept"]?.array ?? []).map { PanelText.Kept(name: $0["name"]?.string ?? "", reason: $0["reason"]?.string ?? "") }

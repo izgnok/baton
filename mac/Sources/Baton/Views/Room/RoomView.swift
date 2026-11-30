@@ -62,7 +62,7 @@ struct RoomView: View {
 
     private var header: some View {
         HStack(spacing: 12) {
-            Button("← 목록") { app.screen = .rooms }.buttonStyle(.text)
+            SidebarToggle(app: app)
             Text(model.roomName).typo(.roomTitle).foregroundStyle(Theme.text)
                 .lineLimit(1).truncationMode(.tail).help(model.roomName)
             Spacer(minLength: 8)
@@ -86,7 +86,7 @@ struct RoomView: View {
             UsageBars(usage: app.usage, compact: true, onRefresh: { await app.refreshUsage() })
             moreMenu
         }
-        .padding(.leading, 76) // 왼쪽 위 신호등 버튼 자리
+        .padding(.leading, app.sidebarOpen ? 16 : 76) // 사이드바를 닫으면 왼쪽 위 신호등 버튼 자리를 비운다
         .padding(.trailing, 16)
         .frame(height: 52)
     }
