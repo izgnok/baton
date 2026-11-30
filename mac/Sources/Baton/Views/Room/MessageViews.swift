@@ -119,23 +119,24 @@ struct HumanMessageView: View {
         .frame(maxWidth: .infinity, alignment: .trailing)
     }
 
+    /// 남의 말도 오른쪽(왼쪽은 Claude 만). 이름·사람별 색·카드 상자로 내 말과 구분한다
     private var otherBody: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .trailing, spacing: 4) {
             HStack(alignment: .top, spacing: 8) {
-                if continuing { Color.clear.frame(width: 32, height: 1) } else { avatar }
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .trailing, spacing: 4) {
                     if !continuing {
                         Text(m.userName ?? "알 수 없음").typo(.uiStrong).foregroundStyle(Theme.personText[idx]).lineLimit(1)
                     }
                     HStack(alignment: .bottom, spacing: 8) {
-                        MaxWidth(limit: bubbleLimit) { bubbleText.boxed() }
                         time
+                        MaxWidth(limit: bubbleLimit) { bubbleText.boxed() }
                     }
                 }
+                if continuing { Color.clear.frame(width: 32, height: 1) } else { avatar }
             }
-            if let meta { RequestMeta(model: model, m: meta, mine: meta.userId == model.me).padding(.leading, 40) }
+            if let meta { RequestMeta(model: model, m: meta, mine: meta.userId == model.me).padding(.trailing, 40) }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, alignment: .trailing)
     }
 }
 
