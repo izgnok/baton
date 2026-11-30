@@ -60,7 +60,9 @@ export async function fetchUsage({ claudeBin = process.env.CLAUDE_BIN || 'claude
   const exec = run ?? (async (bin, args, opts) => {
     const { execFile } = await import('node:child_process');
     const { promisify } = await import('node:util');
-    return promisify(execFile)(bin, args, opts);
+    const p = promisify(execFile)(bin, args, opts);
+    p.child.stdin?.end(); // 입력을 열어 두면 claude -p 가 들어올 입력을 몇 초 기다린다(8.5초 → 3.5초)
+    return p;
   });
   const os = await import('node:os');
   const { stdout } = await exec(claudeBin,
