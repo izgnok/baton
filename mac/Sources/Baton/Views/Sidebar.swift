@@ -23,8 +23,14 @@ struct Sidebar: View {
     @Local private var categories: [SidebarCategory] = []
     @Local private var loaded = false
     @Local private var sheet: SidebarSheet?
-    /// 끌어 온 것을 놓을 수 있는 곳 중 지금 위에 있는 곳(강조용)
+    /// 끌어 온 것을 놓을 수 있는 곳 중 지금 위에 있는 곳(가로선·강조용)
     @Local private var dropTarget: String?
+    /// 지금 끌고 있는 것("room:id"·"cat:id"). 놓을 곳 표시를 고른다
+    @Local private var dragging: String?
+    /// 접은 고정됨·분류 안 됨(이 맥에 기억. 카테고리 접힘은 서버에)
+    @Local private var folded: Set<String> = Self.capturing ? [] : Set(UserDefaults.standard.stringArray(forKey: "sidebarFolded") ?? [])
+    /// 캡처 중에는 실제 앱의 접기 기억을 읽지도 쓰지도 않는다
+    private static var capturing: Bool { ProcessInfo.processInfo.environment["BATON_SCREENSHOT"] != nil }
 
     enum SidebarSheet: Identifiable {
         case create, join, newCategory
@@ -57,20 +63,26 @@ struct Sidebar: View {
                 Button("새 방 만들기") { sheet = .create }.buttonStyle(.baton(.primary, .small))
                 Button("초대 코드로 참가") { sheet = .join }.buttonStyle(.baton(.secondary, .small))
                 Spacer(minLength: 0)
+                Button { sheet = .newCategory } label: {
+                    Image(systemName: "plus").font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.sub)
+                        .frame(width: 24, height: 24).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("카테고리 추가")
+                .accessibilityLabel("카테고리 추가")
             }
             .padding(.horizontal, 12)
-            .padding(.bottom, 12)
+            .padding(.bottom, 8)
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 2) {
+                    homeRow
                     ForEach(sections, id: \.key) { section in sectionView(section) }
-                    Button("카테고리 추가") { sheet = .newCategory }
-                        .buttonStyle(.text)
-                        .padding(.leading, 6)
-                        .padding(.top, 8)
                 }
                 .padding(.horizontal, 8)
                 .padding(.bottom, 12)
+                .animation(.easeOut(duration: 0.18), value: rooms)
+                .animation(.easeOut(duration: 0.18), value: categories)
             }
         }
         .frame(maxHeight: .infinity, alignment: .top)
@@ -84,7 +96,7 @@ struct Sidebar: View {
     @ViewBuilder
     private func sectionView(_ section: SidebarSection) -> some View {
         sectionHeader(section)
-        if !section.collapsed {
+        if !collapsed(section) {
             ForEach(section.rooms, id: \.id) { r in roomRow(r, in: section) }
             if case .unsorted = section.kind, loaded, rooms.isEmpty {
                 Text("아직 참여 중인 방이 없어요").typo(.ui).foregroundStyle(Theme.sub).padding(.horizontal, 12).padding(.vertical, 6)
@@ -92,38 +104,79 @@ struct Sidebar: View {
         }
     }
 
+    /// 방을 고르지 않은 화면(홈)으로 가는 줄
+    private var homeRow: some View {
+        let on = currentRoomId == nil
+        return Button { app.screen = .rooms } label: {
+            HStack(spacing: 8) {
+                Image(systemName: "house").font(.system(size: 12, weight: .regular)).frame(width: 14)
+                Text("홈").typo(on ? .uiStrong : .ui)
+                Spacer(minLength: 0)
+            }
+            .foregroundStyle(Theme.text)
+            .padding(.horizontal, 12)
+            .frame(height: 28)
+            .background(RoundedRectangle(cornerRadius: Theme.radius).fill(on ? Theme.accentSoft : .clear))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help("홈(Claude 사용량·참가할 수 있는 방)")
+    }
+
+    private func collapsed(_ section: SidebarSection) -> Bool {
+        if case .category(let c) = section.kind { return c.collapsed }
+        return folded.contains(section.key)
+    }
+
+    private func toggle(_ section: SidebarSection) {
+        if case .category(let c) = section.kind {
+            setCategory(c.id) { $0.collapsed.toggle() }
+            Task { await updateCategory(c, ["collapsed": .bool(!c.collapsed)]) }
+            return
+        }
+        if folded.contains(section.key) { folded.remove(section.key) } else { folded.insert(section.key) }
+        if !Self.capturing { UserDefaults.standard.set(Array(folded), forKey: "sidebarFolded") }
+    }
+
     private func sectionHeader(_ section: SidebarSection) -> some View {
         let key = "sec:\(section.key)"
-        return Group {
+        let title: String = {
             switch section.kind {
-            case .pinned:
-                Text("고정됨").typo(.captionStrong).foregroundStyle(Theme.sub)
-            case .unsorted:
-                Text("분류 안 됨").typo(.captionStrong).foregroundStyle(Theme.sub)
-            case .category(let c):
-                Button { Task { await updateCategory(c, ["collapsed": .bool(!c.collapsed)]) } } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: c.collapsed ? "chevron.right" : "chevron.down")
-                            .font(.system(size: 10, weight: .semibold)).frame(width: 10)
-                        Text(c.name).typo(.uiStrong).lineLimit(1).truncationMode(.tail)
-                        Spacer(minLength: 0)
+            case .pinned: "고정됨"
+            case .unsorted: "분류 안 됨"
+            case .category(let c): c.name
+            }
+        }()
+        let header = Button { toggle(section) } label: {
+            HStack(spacing: 6) {
+                Image(systemName: collapsed(section) ? "chevron.right" : "chevron.down")
+                    .font(.system(size: 9, weight: .semibold)).frame(width: 10)
+                Text(title).typo(.uiStrong).lineLimit(1).truncationMode(.tail)
+                Spacer(minLength: 0)
+            }
+            .foregroundStyle(Theme.text)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 12)
+            .frame(height: 28)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(title)
+        return Group {
+            if case .category(let c) = section.kind {
+                header
+                    .contextMenu {
+                        Button("이름 바꾸기") { sheet = .renameCategory(c) }
+                        Button("삭제") { sheet = .deleteCategory(c) }
                     }
-                    .foregroundStyle(Theme.text)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .help(c.name)
-                .contextMenu {
-                    Button("이름 바꾸기") { sheet = .renameCategory(c) }
-                    Button("삭제") { sheet = .deleteCategory(c) }
-                }
-                .draggable("cat:\(c.id)")
+                    .draggable(startDrag("cat:\(c.id)")) { dragChip(c.name, folder: true) }
+            } else {
+                header
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 12)
-        .frame(height: 28)
-        .background(RoundedRectangle(cornerRadius: Theme.radius).fill(dropTarget == key ? Theme.accentSoft : .clear))
+        // 방을 끌어 오면 칸 제목을 옅게 칠하고(그 칸 맨 끝으로), 카테고리를 끌어 오면 제목 위에 가로선(그 앞으로)
+        .background(RoundedRectangle(cornerRadius: Theme.radius).fill(dropTarget == key && !draggingCategory ? Theme.accentSoft : .clear))
+        .overlay(alignment: .top) { if dropTarget == key && draggingCategory { insertLine } }
         .padding(.top, 8)
         .dropDestination(for: String.self) { items, _ in
             guard let item = items.first else { return false }
@@ -134,25 +187,54 @@ struct Sidebar: View {
 
     private func roomRow(_ r: SidebarRoom, in section: SidebarSection) -> some View {
         let current = currentRoomId == r.id
-        let key = "row:\(section.key):\(r.id)"
+        // 분류 안 됨은 최근 대화 순이라 줄 사이 자리가 없다 → 칸 제목을 강조
+        let unsorted: Bool = { if case .unsorted = section.kind { true } else { false } }()
+        let key = unsorted ? "sec:\(section.key)" : "row:\(section.key):\(r.id)"
         return Button { app.openRoom(r.id) } label: {
             Text(r.name).typo(current ? .uiStrong : .ui).foregroundStyle(Theme.text)
                 .lineLimit(1).truncationMode(.tail)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 12)
                 .frame(height: 28)
-                .background(RoundedRectangle(cornerRadius: Theme.radius).fill(current || dropTarget == key ? Theme.accentSoft : .clear))
+                .background(RoundedRectangle(cornerRadius: Theme.radius).fill(current ? Theme.accentSoft : .clear))
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .help(r.name)
         .contextMenu { roomMenu(r, in: section) }
-        .draggable("room:\(r.id)")
+        .draggable(startDrag("room:\(r.id)")) { dragChip(r.name, folder: false) }
+        .overlay(alignment: .top) { if !unsorted && dropTarget == key && !draggingCategory { insertLine } }
         .dropDestination(for: String.self) { items, _ in
             guard let item = items.first else { return false }
-            Task { await handleDrop(item, into: section, before: r) }
+            Task { await handleDrop(item, into: section, before: unsorted ? nil : r) }
             return true
         } isTargeted: { dropTarget = $0 ? key : (dropTarget == key ? nil : dropTarget) }
+    }
+
+    private var draggingCategory: Bool { dragging?.hasPrefix("cat:") == true }
+
+    /// 끌기 시작할 때 무엇을 끄는지 기억한다(놓을 곳 표시를 고르는 데 쓴다)
+    private func startDrag(_ item: String) -> String {
+        DispatchQueue.main.async { dragging = item }
+        return item
+    }
+
+    /// 들어갈 자리 가로선
+    private var insertLine: some View {
+        Capsule().fill(Theme.accent).frame(height: 2).padding(.horizontal, 6).offset(y: -2).allowsHitTesting(false)
+    }
+
+    /// 끄는 동안 손에 붙는 모양: 사이드바 줄 크기의 카드
+    private func dragChip(_ name: String, folder: Bool) -> some View {
+        HStack(spacing: 6) {
+            if folder { Image(systemName: "folder").font(.system(size: 11)) }
+            Text(name).typo(.ui).lineLimit(1).truncationMode(.tail)
+        }
+        .foregroundStyle(Theme.text)
+        .padding(.horizontal, 12)
+        .frame(width: 220, height: 28, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: Theme.radius).fill(Theme.card))
+        .overlay(RoundedRectangle(cornerRadius: Theme.radius).strokeBorder(Theme.accent, lineWidth: 1))
     }
 
     @ViewBuilder
@@ -254,12 +336,22 @@ struct Sidebar: View {
 
     // MARK: 서버 호출
 
+    /// 화면에서 먼저 옮기고(부드럽게) 서버에 저장한다. 실패하면 다시 읽어 되돌린다(오류는 토스트)
     private func place(_ r: SidebarRoom, pinned: Bool, categoryId: Int?, position: Double) async {
+        if let i = rooms.firstIndex(where: { $0.id == r.id }) {
+            rooms[i].pinned = pinned
+            rooms[i].categoryId = categoryId
+            rooms[i].position = position
+        }
         _ = try? await app.call("placeRoom", .object([
             "roomId": .number(Double(r.id)), "pinned": .bool(pinned),
             "categoryId": categoryId.map { .number(Double($0)) } ?? .null, "position": .number(position),
         ]))
         app.roomsVersion += 1
+    }
+
+    private func setCategory(_ id: Int, _ change: (inout SidebarCategory) -> Void) {
+        if let i = categories.firstIndex(where: { $0.id == id }) { change(&categories[i]) }
     }
 
     private func updateCategory(_ c: SidebarCategory, _ fields: [String: JSON]) async {
@@ -280,9 +372,10 @@ struct Sidebar: View {
 
     // MARK: 끌어서 놓기
 
-    /// 방("room:id")은 놓은 칸의 `before` 줄 앞으로(없으면 칸 맨 끝), 카테고리("cat:id")는 놓은 카테고리 제목 자리로
+    /// 방("room:id")은 놓은 칸의 `before` 줄 앞으로(없으면 칸 맨 끝), 카테고리("cat:id")는 놓은 카테고리 제목 앞으로(분류 안 됨 제목이면 맨 끝)
     private func handleDrop(_ item: String, into section: SidebarSection, before: SidebarRoom?) async {
         dropTarget = nil
+        dragging = nil
         if item.hasPrefix("room:"), let id = Int(item.dropFirst(5)), let room = rooms.first(where: { $0.id == id }) {
             guard before?.id != id else { return }
             switch section.kind {
@@ -293,16 +386,20 @@ struct Sidebar: View {
             case .category(let c):
                 await place(room, pinned: false, categoryId: c.id, position: Self.slot(section.rooms, before: before, skip: id))
             }
-        } else if item.hasPrefix("cat:"), let id = Int(item.dropFirst(4)), case .category(let target) = section.kind, id != target.id {
-            let sorted = categories.sorted { ($0.position, $0.id) < ($1.position, $1.id) }
-            guard let from = sorted.firstIndex(where: { $0.id == id }), let to = sorted.firstIndex(where: { $0.id == target.id }) else { return }
-            let rest = sorted.filter { $0.id != id }
-            let ti = rest.firstIndex(where: { $0.id == target.id })! // target 은 id 와 달라 rest 에 있다
-            // 아래로 끌면 대상 다음 자리, 위로 끌면 대상 앞자리
-            let position = from < to
-                ? SidebarLayout.position(between: target.position, and: ti + 1 < rest.count ? rest[ti + 1].position : nil)
-                : SidebarLayout.position(between: ti > 0 ? rest[ti - 1].position : nil, and: target.position)
-            if let c = sorted.first(where: { $0.id == id }) { await updateCategory(c, ["position": .number(position)]) }
+        } else if item.hasPrefix("cat:"), let id = Int(item.dropFirst(4)), let c = categories.first(where: { $0.id == id }) {
+            let rest = categories.filter { $0.id != id }.sorted { ($0.position, $0.id) < ($1.position, $1.id) }
+            let position: Double
+            switch section.kind {
+            case .category(let target):
+                guard target.id != id, let ti = rest.firstIndex(where: { $0.id == target.id }) else { return }
+                position = SidebarLayout.position(between: ti > 0 ? rest[ti - 1].position : nil, and: target.position)
+            case .unsorted:
+                position = SidebarLayout.position(between: rest.last?.position, and: nil)
+            case .pinned:
+                position = SidebarLayout.position(between: nil, and: rest.first?.position)
+            }
+            setCategory(id) { $0.position = position }
+            await updateCategory(c, ["position": .number(position)])
         }
     }
 
@@ -345,9 +442,5 @@ private extension SidebarSection {
         case .category(let c): "cat\(c.id)"
         case .unsorted: "unsorted"
         }
-    }
-
-    var collapsed: Bool {
-        if case .category(let c) = kind { c.collapsed } else { false }
     }
 }
