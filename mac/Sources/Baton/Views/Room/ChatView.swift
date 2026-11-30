@@ -1,15 +1,27 @@
 import SwiftUI
+import AppKit
 
 private struct WidthKey: PreferenceKey {
     static let defaultValue: CGFloat = 0
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
 }
 
+/// 맨 아래 줄의 위쪽 y(채팅 칸 기준). 화면 높이 안이면 맨 아래를 보고 있는 것
+private struct BottomKey: PreferenceKey {
+    static let defaultValue: CGFloat = .infinity
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = min(value, nextValue()) }
+}
+
 /// 채팅 스크롤. 새 메시지가 오면 맨 아래로 가되, 사용자가 위로 올렸으면 그대로 둔다
 struct ChatView: View {
     let model: RoomModel
     @Local private var width: CGFloat = 760
-    @Local private var atBottom = true
+    /// 채팅 칸 크기·창 안 위치(휠이 이 칸 위에서 굴렀는지 본다)
+    @Local private var frame: CGRect = .zero
+    /// 위로 굴려 이전 내용을 읽는 중. 이때는 새 내용이 와도 따라 내려가지 않는다.
+    /// 지연 목록(LazyVStack)은 화면 밖 아래 줄도 미리 만들어 onAppear 로는 맨 아래인지 알 수 없다
+    @Local private var reading = false
+    @Local private var wheelMonitor: Any?
 
     var body: some View {
         ScrollViewReader { proxy in
@@ -22,8 +34,7 @@ struct ChatView: View {
                             .id(item.id)
                     }
                     Color.clear.frame(height: 20).id("bottom")
-                        .onAppear { atBottom = true }
-                        .onDisappear { atBottom = false }
+                        .background(GeometryReader { g in Color.clear.preference(key: BottomKey.self, value: g.frame(in: .named("chat")).minY) })
                 }
                 .padding(.horizontal, 20)
                 .environment(\.chatWidth, max(320, width - 40))
@@ -31,10 +42,19 @@ struct ChatView: View {
             }
             // 메시지는 위에서부터 쌓는다(defaultScrollAnchor(.bottom) 이면 짧은 대화가 아래로 붙어 위가 빈다).
             // 방을 열면 읽기가 끝날 때 stick 으로 맨 아래로 내려간다
-            .background(GeometryReader { g in Color.clear.preference(key: WidthKey.self, value: g.size.width) })
+            .coordinateSpace(name: "chat")
+            .background(GeometryReader { g in
+                Color.clear.preference(key: WidthKey.self, value: g.size.width)
+                    .onAppear { frame = g.frame(in: .global) }
+                    .onChange(of: g.frame(in: .global)) { _, f in frame = f }
+            })
             .onPreferenceChange(WidthKey.self) { if $0 > 0 { width = $0 } }
+            // 맨 아래 줄이 실제로 화면 안에 들어오면 다시 따라간다
+            .onPreferenceChange(BottomKey.self) { y in if y <= frame.height + 40 { reading = false } }
+            .onAppear { watchWheel() }
+            .onDisappear { if let m = wheelMonitor { NSEvent.removeMonitor(m) }; wheelMonitor = nil }
             .onChange(of: model.version) {
-                guard ChatFollow.shouldFollow(stick: model.stick, atBottom: atBottom) else { return }
+                guard ChatFollow.shouldFollow(stick: model.stick, atBottom: !reading) else { return }
                 scrollToBottom(proxy)
                 model.stick = false
             }
@@ -45,6 +65,18 @@ struct ChatView: View {
                     proxy.scrollTo(id, anchor: .top)
                 }
             }
+            // 위로 올려 읽는 중이면 맨 아래로 가는 버튼(작업 중이면 점 세 개, 올리면 ↓)
+            .overlay(alignment: .bottom) {
+                if reading {
+                    JumpToBottomButton(working: model.hasRunningRequest) {
+                        reading = false
+                        scrollToBottom(proxy)
+                    }
+                    .padding(.bottom, 16)
+                    .transition(.opacity)
+                }
+            }
+            .animation(.easeOut(duration: 0.15), value: reading)
             .onChange(of: model.scrollRequest) { _, req in
                 guard let req else { return }
                 Task {
@@ -83,10 +115,56 @@ struct ChatView: View {
         }
     }
 
+    /// 채팅 칸 위에서 휠을 위로 굴리면 읽는 중으로 본다(사이드바·오른쪽 패널의 휠은 무시)
+    private func watchWheel() {
+        guard wheelMonitor == nil else { return }
+        wheelMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { e in
+            if e.scrollingDeltaY > 0, let h = e.window?.contentView?.bounds.height {
+                let p = CGPoint(x: e.locationInWindow.x, y: h - e.locationInWindow.y)
+                if frame.contains(p) { reading = true }
+            }
+            return e
+        }
+    }
+
     private func scrollToBottom(_ proxy: ScrollViewProxy) {
         Task {
             try? await Task.sleep(for: .milliseconds(50)) // 새 내용의 높이가 잡힌 뒤
             proxy.scrollTo("bottom", anchor: .bottom)
         }
+    }
+}
+
+/// 채팅 아래 가운데 동그란 버튼. 작업 중이면 움직이는 점 세 개, 마우스를 올리거나 작업 중이 아니면 ↓
+private struct JumpToBottomButton: View {
+    let working: Bool
+    let action: () -> Void
+    @Local private var hover = false
+
+    var body: some View {
+        Button(action: action) {
+            Group {
+                if working && !hover {
+                    TimelineView(.periodic(from: .now, by: 0.4)) { ctx in
+                        let on = Int(ctx.date.timeIntervalSinceReferenceDate / 0.4) % 3
+                        HStack(spacing: 3) {
+                            ForEach(0..<3, id: \.self) { i in
+                                Circle().fill(Theme.accent).frame(width: 4, height: 4).opacity(i == on ? 1 : 0.35)
+                            }
+                        }
+                    }
+                } else {
+                    Image(systemName: "arrow.down").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text)
+                }
+            }
+            .frame(width: 34, height: 34)
+            .background(Circle().fill(Theme.card))
+            .overlay(Circle().strokeBorder(Theme.line, lineWidth: 1))
+            .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hover = $0 }
+        .help("맨 아래로")
+        .accessibilityLabel("맨 아래로")
     }
 }

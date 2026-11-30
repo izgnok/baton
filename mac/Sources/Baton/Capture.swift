@@ -161,7 +161,13 @@ final class CaptureDriver {
         for web in Self.webViews(in: view) {
             let img = try await web.takeSnapshot(configuration: WKSnapshotConfiguration())
             let r = web.convert(web.bounds, to: nil)
-            Self.draw(into: rep) { img.draw(in: NSRect(x: r.minX - viewRect.minX, y: r.minY - viewRect.minY, width: r.width, height: r.height)) }
+            // 스크롤 칸에 가려진 부분은 그리지 않는다(채팅 카드가 머리줄 위로 삐져나오지 않게)
+            let visible = web.convert(web.visibleRect, to: nil)
+            guard !visible.isEmpty else { continue }
+            Self.draw(into: rep) {
+                NSBezierPath(rect: visible.offsetBy(dx: -viewRect.minX, dy: -viewRect.minY)).addClip()
+                img.draw(in: NSRect(x: r.minX - viewRect.minX, y: r.minY - viewRect.minY, width: r.width, height: r.height))
+            }
         }
         return rep
     }
