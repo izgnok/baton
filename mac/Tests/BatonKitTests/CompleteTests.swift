@@ -62,6 +62,11 @@ import Testing
         #expect(Complete.slashSuggestions(skills: skills, query: "q").isEmpty)
     }
 
+    @Test func slashSuggestionsShowAllSkills() {
+        let skills = (1...30).map { Complete.Skill(name: "s\($0)", description: "", source: "user") }
+        #expect(Complete.slashSuggestions(skills: skills, query: "").count == Complete.baseCommands.count + 30)
+    }
+
     @Test func memberAndSharedSuggestions() {
         let m = Complete.memberSuggestions(names: ["하은", "지환"], query: "하")
         #expect(m == [.init(insert: "@하은", name: "하은", source: "member")])

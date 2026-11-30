@@ -123,12 +123,11 @@ public enum Complete {
 
     // MARK: 후보 만들기(complete.js 의 함수를 쓰는 autocomplete.js 의 update 와 같은 규칙)
 
-    /// `/` 후보: 기본 명령 + 스킬을 거르고 최대 8개
+    /// `/` 후보: 기본 명령 + 스킬을 거른 전부(팝업이 스크롤된다)
     public static func slashSuggestions(skills: [Skill], query: String) -> [Suggestion] {
         // 같은 이름의 스킬이 있으면 기본 명령 대신 스킬을 보인다(같은 줄이 두 번 나오지 않게)
         let base = baseCommands.filter { b in !skills.contains { $0.name == b.name } }
         return rankByQuery(base + skills, query: query, name: \.name, desc: \.description)
-            .prefix(maxItems)
             .map { Suggestion(insert: "/\($0.name)", name: "/\($0.name)", desc: $0.description, source: $0.source) }
     }
 
