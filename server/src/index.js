@@ -19,10 +19,10 @@ function gitHead() {
 
 /**
  * 서버 시작. port 0 이면 빈 포트. commit 을 주지 않으면 소스 폴더의 git HEAD
- * @param {{port?: number, dataDir: string, commit?: string|null, maxBundle?: number, maxShared?: number}} opts
+ * @param {{port?: number, dataDir: string, commit?: string|null, maxBundle?: number, maxShared?: number, controlTimeoutMs?: number}} opts
  * @returns {Promise<{port: number, running: () => number, close: () => Promise<void>}>}
  */
-export async function startServer({ port = 4310, dataDir, commit, maxBundle, maxShared }) {
+export async function startServer({ port = 4310, dataDir, commit, maxBundle, maxShared, controlTimeoutMs }) {
   const db = openDb(path.join(dataDir, 'rooms.db'));
   const files = createFileStore(dataDir, { maxBundle, maxShared });
   files.purgeAllUploads(); // 끊긴 서버에 남은 임시 업로드 파일
@@ -31,7 +31,7 @@ export async function startServer({ port = 4310, dataDir, commit, maxBundle, max
     db, files, commit: commit === undefined ? gitHead() : commit, onSharedChanged: (roomId, userId) => ws.sharedChanged(roomId, userId),
   }));
   server.requestTimeout = 0; // 큰 코드 묶음·공유 파일 업로드가 5분 기본 제한에 끊기지 않게(헤더 제한은 그대로)
-  ws = attachWs(server, { db, files });
+  ws = attachWs(server, { db, files, controlTimeoutMs });
   ws.queue.recoverOnStart();
   const timer = setInterval(() => ws.queue.tick(), 5000);
   timer.unref();

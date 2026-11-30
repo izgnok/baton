@@ -10,7 +10,7 @@ const SELECT_MSG = `SELECT m.*, u.name AS user_name FROM messages m
 const toMessage = (m) => ({
   id: m.id, roomId: m.room_id, userId: m.user_id, userName: m.user_name ?? null,
   kind: m.kind, body: m.body, status: m.status, requestId: m.request_id,
-  error: m.error, createdAt: m.created_at,
+  error: m.error, createdAt: m.created_at, answeredAt: m.answered_at ?? null,
 });
 
 /**
@@ -111,6 +111,22 @@ export function createQueue(db, {
     }
   }
 
+  // 요청 req 를 실행 중인 요청 running 의 입력으로 보낸다. 결과는 injected 로 돌아온다
+  function injectInto(running, req) {
+    const { name } = db.prepare('SELECT name FROM users WHERE id = ?').get(req.user_id);
+    // 끼워 넣은 요청은 request_id 에 부모(실행 중 요청)를 적는다 — 화면이 부모 상태를 따라 보이고 한 답으로 묶는다
+    db.prepare('UPDATE messages SET request_id = ? WHERE id = ?').run(running.id, req.id);
+    setStatus(req.id, 'injecting'); // pump 가 다음 실행으로 집지 않게
+    const timer = setTimeout(() => {
+      injectTimers.delete(req.id);
+      const cur = db.prepare('SELECT status FROM messages WHERE id = ?').get(req.id);
+      if (cur?.status === 'injecting') backToQueue(req.id);
+    }, injectTimeoutMs);
+    timer.unref?.();
+    injectTimers.set(req.id, timer);
+    dispatchInject(running.user_id, { requestId: running.id, injectId: req.id, text: `[추가 - ${name}]\n${req.body}` });
+  }
+
   function failAndPump(req, reason) {
     setStatus(req.id, 'failed', reason);
     revertInjecting(req.room_id);
@@ -160,7 +176,12 @@ export function createQueue(db, {
          VALUES (?, ?, ?, ?, ?, ?, ?)`,
       ).run(roomId, userId, kind, saved, status, queuedAt, now()).lastInsertRowid);
       announce(id, MSG.MESSAGE_NEW);
-      pump(roomId);
+      // 답이 끝난 채 백그라운드만 도는 Claude 가 있으면 누구 요청이든 바로 넣는다('/' 명령은 대기)
+      const answered = kind === 'claude_request' && !saved.trimStart().startsWith('/') && db.prepare(
+        "SELECT * FROM messages WHERE room_id = ? AND kind = 'claude_request' AND status = 'running' AND answered_at IS NOT NULL LIMIT 1",
+      ).get(roomId);
+      if (answered) injectInto(answered, db.prepare('SELECT * FROM messages WHERE id = ?').get(id));
+      else pump(roomId);
       return getMessage(id);
     },
 
@@ -265,18 +286,17 @@ export function createQueue(db, {
         "SELECT * FROM messages WHERE room_id = ? AND kind = 'claude_request' AND status = 'running' LIMIT 1",
       ).get(req.room_id);
       if (!running) throw new Error('NO_RUNNING');
-      const { name } = db.prepare('SELECT name FROM users WHERE id = ?').get(userId);
-      // 끼워 넣은 요청은 request_id 에 부모(실행 중 요청)를 적는다 — 화면이 부모 상태를 따라 보이고 한 답으로 묶는다
-      db.prepare('UPDATE messages SET request_id = ? WHERE id = ?').run(running.id, requestId);
-      setStatus(requestId, 'injecting'); // pump 가 다음 실행으로 집지 않게
-      const timer = setTimeout(() => {
-        injectTimers.delete(requestId);
-        const cur = db.prepare('SELECT status FROM messages WHERE id = ?').get(requestId);
-        if (cur?.status === 'injecting') backToQueue(requestId);
-      }, injectTimeoutMs);
-      timer.unref?.();
-      injectTimers.set(requestId, timer);
-      dispatchInject(running.user_id, { requestId: running.id, injectId: requestId, text: `[추가 - ${name}]\n${req.body}` });
+      injectInto(running, req);
+    },
+
+    /** 맥이 답 끝남을 알렸다: running 이고 아직 비었으면 지금 시각으로 채운다 */
+    answered(requestId) {
+      const r = db.prepare(
+        "SELECT 1 FROM messages WHERE id = ? AND kind = 'claude_request' AND status = 'running' AND answered_at IS NULL",
+      ).get(requestId);
+      if (!r) return;
+      db.prepare('UPDATE messages SET answered_at = ? WHERE id = ?').run(now(), requestId);
+      announce(requestId, MSG.MESSAGE_UPDATE);
     },
 
     /** 맥이 끼워 넣기 결과를 알렸다: 넣었으면 injected, 못 넣었으면 대기로 되돌린다 */

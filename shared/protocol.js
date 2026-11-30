@@ -27,6 +27,10 @@ export const MSG = Object.freeze({
   REQUEST_INJECT: 'request.inject', // 대기 요청을 실행 중인 Claude 에게 바로 끼워 넣기(화면 → 서버)
   RUN_INJECT: 'run.inject', // 끼워 넣을 글을 실행 중인 맥에 전달(서버 → 맥)
   RUN_INJECTED: 'run.injected', // 끼워 넣기 결과(맥 → 서버)
+  TASK_STOP: 'task.stop', // 백그라운드 작업 중단(화면 → 서버)
+  TASK_OUTPUT: 'task.output', // 백그라운드 작업 출력 읽기(화면 → 서버)
+  RUN_CONTROL: 'run.control', // 실행 중인 Claude 에 제어 요청 전달(서버 → 맥)
+  RUN_CONTROL_RESULT: 'run.control_result', // 제어 요청 결과(맥 → 서버)
   MEMBER_STATUS: 'member.status',
   ROOM_SETTINGS: 'room.settings',
   ROOM_JOIN_PUBLIC: 'room.join_public', // 공개 방에 초대 코드 없이 참가

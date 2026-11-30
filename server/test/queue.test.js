@@ -416,3 +416,45 @@ test('inject: 서버 재시작 정리는 injecting 을 queued 로, 15초(테스�
   assert.deepEqual(status(r1.id), ['failed', 'SERVER_RESTART']);
   assert.ok(db);
 });
+
+test('answered: running 이고 비었을 때만 채우고 message.update, answeredAt 이 메시지에 실린다', () => {
+  const { users: [a], room, env, q } = setup();
+  const r1 = q.postMessage(a, room.id, '@claude 하나');
+  assert.equal(r1.answeredAt, null);
+  q.answered(9999); // 없는 요청은 무시
+  env.t = 2000;
+  env.broadcasts.length = 0;
+  q.answered(r1.id);
+  const get = () => q.listMessages(a, room.id).find((x) => x.id === r1.id);
+  assert.equal(get().answeredAt, 2000);
+  assert.equal(get().status, 'running');
+  assert.ok(env.broadcasts.some((x) => x.payload.type === MSG.MESSAGE_UPDATE && x.payload.message.answeredAt === 2000));
+  env.t = 3000;
+  q.answered(r1.id); // 이미 채워졌으면 그대로
+  assert.equal(get().answeredAt, 2000);
+});
+
+test('답 끝남 뒤 새 Claude 요청은 누구 것이든 바로 넣는다(부모 request_id), / 요청은 대기', () => {
+  const { users: [a, b], room, env, q, status } = setup();
+  const r1 = q.postMessage(a, room.id, '@claude 하나');
+  const before = q.postMessage(b, room.id, '@claude 답 전'); // answered 가 없으면 지금처럼 대기
+  assert.deepEqual(status(before.id), ['queued', null]);
+  assert.equal(env.injects.length, 0);
+  q.answered(r1.id);
+  const r2 = q.postMessage(b, room.id, '@claude 둘');
+  assert.deepEqual(status(r2.id), ['injecting', null]);
+  assert.equal(q.listMessages(a, room.id).find((x) => x.id === r2.id).requestId, r1.id);
+  assert.deepEqual(env.injects, [{ userId: a, requestId: r1.id, injectId: r2.id, text: '[추가 - u1]\n둘' }]);
+  q.injected(r1.id, r2.id, true);
+  assert.deepEqual(status(r2.id), ['injected', null]);
+  const slash = q.postMessage(b, room.id, '/compact');
+  assert.deepEqual(status(slash.id), ['queued', null]);
+  const chat = q.postMessage(b, room.id, '그냥 채팅');
+  assert.equal(chat.kind, 'chat');
+  assert.equal(env.injects.length, 1);
+  // 넣기 실패면 부모 표시를 지우고 대기로 돌아온다
+  const r3 = q.postMessage(b, room.id, '@claude 셋');
+  q.injected(r1.id, r3.id, false);
+  assert.deepEqual(status(r3.id), ['queued', null]);
+  assert.equal(q.listMessages(a, room.id).find((x) => x.id === r3.id).requestId, null);
+});

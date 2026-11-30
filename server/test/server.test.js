@@ -247,6 +247,110 @@ test('request.inject: 실행 중 요청자에게 run.inject, run.injected 결과
   await B.close();
 });
 
+test('rooms_answer_done: answeredAt 만 채우고 이벤트로 저장하지 않으며, 이후 남의 요청은 바로 run.inject', async () => {
+  const a = await signup('ans-a');
+  const b = await signup('ans-b');
+  const A = await login(a.token);
+  const B = await login(b.token);
+  const room = await A.ok(MSG.ROOM_CREATE, { name: '답끝남' });
+  await B.ok(MSG.ROOM_JOIN, { inviteCode: room.inviteCode });
+  const startA = A.next((m) => m.type === MSG.RUN_START);
+  const r1 = await A.ok(MSG.CHAT_SEND, { roomId: room.id, text: '@claude 하나' });
+  await timeout(startA);
+  const upd = B.next((m) => m.type === MSG.MESSAGE_UPDATE && m.message.id === r1.id && m.message.answeredAt > 0);
+  await A.ok(MSG.RUN_EVENT, { requestId: r1.id, event: { type: 'rooms_answer_done' } });
+  await timeout(upd);
+  const { messages } = await B.ok(MSG.ROOM_OPEN, { roomId: room.id });
+  assert.equal(messages.filter((x) => x.kind === 'claude_event').length, 0);
+  const injectP = A.next((m) => m.type === MSG.RUN_INJECT);
+  const r2 = await B.ok(MSG.CHAT_SEND, { roomId: room.id, text: '@claude 둘' });
+  const inj = await timeout(injectP);
+  assert.deepEqual({ requestId: inj.requestId, injectId: inj.injectId, text: inj.text },
+    { requestId: r1.id, injectId: r2.id, text: '[추가 - ans-b]\n둘' });
+  await A.close();
+  await B.close();
+});
+
+test('task.stop·task.output: 권한, run.control 왕복, ok false 오류 코드, 입력 검사', async () => {
+  const [a, b, c] = [await signup('tk-a'), await signup('tk-b'), await signup('tk-c')];
+  const A = await login(a.token); // 방장
+  const B = await login(b.token); // 요청자
+  const C = await login(c.token); // 다른 멤버
+  const room = await A.ok(MSG.ROOM_CREATE, { name: '작업' });
+  await B.ok(MSG.ROOM_JOIN, { inviteCode: room.inviteCode });
+  await C.ok(MSG.ROOM_JOIN, { inviteCode: room.inviteCode });
+  const outsider = await login((await signup('tk-o')).token);
+
+  const startB = B.next((m) => m.type === MSG.RUN_START);
+  const r1 = await B.ok(MSG.CHAT_SEND, { roomId: room.id, text: '@claude 하나' });
+  await timeout(startB);
+
+  assert.equal((await C.req(MSG.TASK_STOP, { requestId: r1.id, taskId: 't1' })).error, 'FORBIDDEN');
+  assert.equal((await outsider.req(MSG.TASK_OUTPUT, { requestId: r1.id, taskId: 't1' })).error, 'FORBIDDEN');
+  assert.equal((await C.req(MSG.TASK_STOP, { requestId: r1.id, taskId: '' })).error, 'INVALID_INPUT');
+  assert.equal((await C.req(MSG.TASK_OUTPUT, { requestId: r1.id, taskId: 'x'.repeat(101) })).error, 'INVALID_INPUT');
+  assert.equal((await C.req(MSG.TASK_OUTPUT, { requestId: r1.id, taskId: 5 })).error, 'INVALID_INPUT');
+  assert.equal((await C.req(MSG.TASK_OUTPUT, { requestId: 9999, taskId: 't1' })).error, 'NOT_FOUND');
+
+  // 방장·요청자 중단, 멤버 누구나 출력. 결과는 처리기 응답으로 돌아온다
+  for (const [who, type, subtype, response] of [
+    [A, MSG.TASK_STOP, 'stop_task', {}],
+    [B, MSG.TASK_STOP, 'stop_task', {}],
+    [C, MSG.TASK_OUTPUT, 'get_task_output', { output: '줄', total_bytes: 3, truncated: false }],
+  ]) {
+    const ctl = B.next((m) => m.type === MSG.RUN_CONTROL);
+    const p = who.req(type, { requestId: r1.id, taskId: 't1' });
+    const got = await timeout(ctl);
+    assert.deepEqual({ requestId: got.requestId, subtype: got.subtype, taskId: got.taskId },
+      { requestId: r1.id, subtype, taskId: 't1' });
+    // 요청자 연결이 아닌 쪽의 결과는 거부
+    assert.equal((await C.req(MSG.RUN_CONTROL_RESULT, { controlId: got.controlId, ok: true, response: {} })).error, 'FORBIDDEN');
+    await B.ok(MSG.RUN_CONTROL_RESULT, { controlId: got.controlId, ok: true, response });
+    const r = await timeout(p);
+    assert.equal(r.ok, true);
+    assert.deepEqual(r.data, response);
+  }
+
+  // ok false: 코드면 그대로, 아니면 CONTROL_FAILED
+  for (const [error, expected] of [['NO_SUCH_TASK', 'NO_SUCH_TASK'], ['no such task', 'CONTROL_FAILED'], [undefined, 'CONTROL_FAILED']]) {
+    const ctl = B.next((m) => m.type === MSG.RUN_CONTROL);
+    const p = C.req(MSG.TASK_OUTPUT, { requestId: r1.id, taskId: 't2' });
+    await B.ok(MSG.RUN_CONTROL_RESULT, { controlId: (await timeout(ctl)).controlId, ok: false, error });
+    const r = await timeout(p);
+    assert.deepEqual([r.ok, r.error], [false, expected]);
+  }
+  // 모르는 controlId(이미 끝남)는 조용히 무시
+  await B.ok(MSG.RUN_CONTROL_RESULT, { controlId: 'nope', ok: true });
+
+  // 실행 중이 아니면 NOT_RUNNING
+  await B.ok(MSG.RUN_FAIL, { requestId: r1.id, reason: 'X' });
+  assert.equal((await B.req(MSG.TASK_STOP, { requestId: r1.id, taskId: 't1' })).error, 'NOT_RUNNING');
+  for (const x of [A, B, C, outsider]) await x.close();
+});
+
+test('run.control: 결과가 15초(테스트에선 짧게) 안에 안 오면 TIMEOUT, 늦은 결과는 무시', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rooms-server-ctl-'));
+  const s2 = await startServer({ port: 0, dataDir: dir, controlTimeoutMs: 50 });
+  const orig = srv;
+  srv = s2; // signup·login 이 보는 서버를 바꾼다
+  try {
+    const A = await login((await signup('to-a')).token);
+    const room = await A.ok(MSG.ROOM_CREATE, { name: '시간 초과' });
+    const start = A.next((m) => m.type === MSG.RUN_START);
+    const r1 = await A.ok(MSG.CHAT_SEND, { roomId: room.id, text: '@claude 하나' });
+    await timeout(start);
+    const ctl = A.next((m) => m.type === MSG.RUN_CONTROL);
+    const r = await timeout(A.req(MSG.TASK_STOP, { requestId: r1.id, taskId: 't1' }));
+    assert.deepEqual([r.ok, r.error], [false, 'TIMEOUT']);
+    await A.ok(MSG.RUN_CONTROL_RESULT, { controlId: (await ctl).controlId, ok: true });
+    await A.close();
+  } finally {
+    srv = orig;
+    await s2.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('member.status: 저장·방송·room.open 포함, 크기 제한, 비멤버 거부', async () => {
   const a = await signup('ms-a');
   const b = await signup('ms-b');

@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { WebSocketServer } from 'ws';
 import { MSG } from '@baton/shared/protocol.js';
 import { userByToken } from './auth.js';
@@ -8,6 +9,7 @@ import { contextFromTranscript } from './context.js';
 const CODE = /^[A-Z][A-Z0-9_]*$/;
 const SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const bad = () => new Error('INVALID_INPUT');
+const CONTROL_TIMEOUT_MS = 15000;
 
 // 정수 입력만 받는다
 function int(v) {
@@ -25,9 +27,9 @@ function names(v) {
 /**
  * 웹소켓 연결과 메시지 라우팅. 대기열도 여기서 만든다
  * @param {import('node:http').Server} server
- * @param {{db: import('node:sqlite').DatabaseSync, files: ReturnType<typeof import('./files.js').createFileStore>}} deps
+ * @param {{db: import('node:sqlite').DatabaseSync, files: ReturnType<typeof import('./files.js').createFileStore>, controlTimeoutMs?: number}} deps
  */
-export function attachWs(server, { db, files }) {
+export function attachWs(server, { db, files, controlTimeoutMs = CONTROL_TIMEOUT_MS }) {
   const wss = new WebSocketServer({ server, path: '/ws', maxPayload: 50 * 1024 * 1024 });
   const conns = new Map(); // userId → ws[] (인증 순서)
   const memberStatus = new Map(); // roomId → Map<userId, 연결 요약> (메모리에만 둔다)
@@ -60,6 +62,36 @@ export function attachWs(server, { db, files }) {
     dispatchInject: (u, inject) => sendUser(u, { type: MSG.RUN_INJECT, ...inject }),
     broadcast,
   });
+
+  // 실행 중인 요청자 맥에 제어 요청을 보내고 결과를 기다린다
+  const controls = new Map(); // controlId → {userId, resolve, reject, timer}
+  function control(userId, requestId, subtype, taskId) {
+    if (!conns.get(userId)?.length) return Promise.reject(new Error('NOT_RUNNING'));
+    return new Promise((resolve, reject) => {
+      const controlId = randomUUID();
+      const timer = setTimeout(() => {
+        controls.delete(controlId);
+        reject(new Error('TIMEOUT'));
+      }, controlTimeoutMs);
+      timer.unref?.();
+      controls.set(controlId, { userId, resolve, reject, timer });
+      sendUser(userId, { type: MSG.RUN_CONTROL, controlId, requestId, subtype, taskId });
+    });
+  }
+
+  // task.stop·task.output 공통: 입력 검사 → 멤버·권한 확인 → 실행 중 요청자 맥에 전달
+  function taskControl(u, m, subtype, { ownerOk }) {
+    const requestId = int(m.requestId);
+    if (typeof m.taskId !== 'string' || m.taskId.length < 1 || m.taskId.length > 100) throw bad();
+    const req = db.prepare("SELECT * FROM messages WHERE id = ? AND kind = 'claude_request'").get(requestId);
+    if (!req) throw new Error('NOT_FOUND');
+    if (!R.isMember(db, u, req.room_id)) throw new Error('FORBIDDEN');
+    if (ownerOk && req.user_id !== u && db.prepare('SELECT owner_id FROM rooms WHERE id = ?').get(req.room_id).owner_id !== u) {
+      throw new Error('FORBIDDEN');
+    }
+    if (req.status !== 'running') throw new Error('NOT_RUNNING');
+    return control(req.user_id, requestId, subtype, m.taskId);
+  }
 
   // 방 컨텍스트 크기(대화 원본 마지막 답 기준). 대화 원본을 쓸 때만 다시 계산한다
   const contexts = new Map(); // roomId → {tokens, model}|null
@@ -207,6 +239,18 @@ export function attachWs(server, { db, files }) {
     [MSG.REQUEST_RETRY]: (u, m) => queue.retry(u, Number(m.requestId)),
     [MSG.REQUEST_CANCEL]: (u, m) => queue.cancel(u, Number(m.requestId)),
     [MSG.REQUEST_INJECT]: (u, m) => queue.inject(u, Number(m.requestId)),
+    [MSG.TASK_STOP]: (u, m) => taskControl(u, m, 'stop_task', { ownerOk: true }),
+    [MSG.TASK_OUTPUT]: (u, m) => taskControl(u, m, 'get_task_output', { ownerOk: false }),
+    // 기다리는 제어 요청의 요청자 연결에서 온 결과만 받는다. 이미 끝난(시간 초과) 것은 무시
+    [MSG.RUN_CONTROL_RESULT]: (u, m) => {
+      const c = controls.get(m.controlId);
+      if (!c) return;
+      if (c.userId !== u) throw new Error('FORBIDDEN');
+      controls.delete(m.controlId);
+      clearTimeout(c.timer);
+      if (m.ok === true) c.resolve(m.response ?? null);
+      else c.reject(new Error(typeof m.error === 'string' && CODE.test(m.error) ? m.error : 'CONTROL_FAILED'));
+    },
     [MSG.SHARED_PUT]: (u, m) => {
       const roomId = Number(m.roomId);
       if (!R.isMember(db, u, roomId)) throw new Error('FORBIDDEN');
@@ -229,7 +273,10 @@ export function attachWs(server, { db, files }) {
       broadcast(roomId, { type: MSG.MEMBER_STATUS, roomId, userId: u, status });
     },
     [MSG.RUN_EVENT]: (u, m) => {
-      queue.appendEvent(ownRequest(u, m).requestId, m.event);
+      const { requestId } = ownRequest(u, m);
+      // 답 끝남 표시는 상태 칸에만 기록하고 이벤트로는 저장·중계하지 않는다
+      if (m.event?.type === 'rooms_answer_done') queue.answered(requestId);
+      else queue.appendEvent(requestId, m.event);
     },
     [MSG.RUN_HEARTBEAT]: (u, m) => {
       queue.heartbeat(ownRequest(u, m).requestId);
@@ -296,17 +343,23 @@ export function attachWs(server, { db, files }) {
         conns.set(user.id, [...(conns.get(user.id) ?? []), ws]);
         return reply(true, { data: { user } });
       }
-      try {
-        const handler = handlers[m.type];
-        if (!handler) throw bad();
-        reply(true, { data: handler(ws.userId, m, ws) ?? null });
-      } catch (e) {
+      const fail = (e) => {
         let error = e.message;
         if (!CODE.test(error)) {
           console.error(e);
           error = 'INTERNAL';
         }
         reply(false, { error });
+      };
+      try {
+        const handler = handlers[m.type];
+        if (!handler) throw bad();
+        const r = handler(ws.userId, m, ws);
+        // 처리기가 Promise 를 돌려주면 끝난 뒤에 답한다(동기 처리기는 그대로 바로 답한다)
+        if (typeof r?.then === 'function') r.then((data) => reply(true, { data: data ?? null }), fail);
+        else reply(true, { data: r ?? null });
+      } catch (e) {
+        fail(e);
       }
     });
     ws.on('close', () => {
@@ -321,6 +374,10 @@ export function attachWs(server, { db, files }) {
     queue,
     /** 공유 파일이 바뀌었다고 방 멤버에게 알린다(HTTP 업로드가 부른다) */
     sharedChanged: (roomId, userId) => broadcast(roomId, { type: MSG.SHARED_CHANGED, roomId, userId }),
-    close: () => { for (const ws of wss.clients) ws.terminate(); wss.close(); },
+    close: () => {
+      for (const c of controls.values()) clearTimeout(c.timer);
+      for (const ws of wss.clients) ws.terminate();
+      wss.close();
+    },
   };
 }

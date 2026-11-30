@@ -101,6 +101,9 @@ export function openDb(path) {
   for (const col of ['default_model', 'default_effort']) {
     if (!have.has(col)) db.exec(`ALTER TABLE rooms ADD COLUMN ${col} TEXT`);
   }
+  // 답은 끝났지만 백그라운드 작업이 남아 아직 running 인 요청의 답 끝난 시각
+  const msgCols = new Set(db.prepare('PRAGMA table_info(messages)').all().map((c) => c.name));
+  if (!msgCols.has('answered_at')) db.exec('ALTER TABLE messages ADD COLUMN answered_at INTEGER');
   // 기존 방도 공개(1)로 시작한다. fork_pending: 다음 실행이 claude_session_id 를 --fork-session 으로 이어 받아야 함
   for (const col of ['is_public INTEGER NOT NULL DEFAULT 1', 'fork_pending INTEGER NOT NULL DEFAULT 0']) {
     if (!have.has(col.split(' ')[0])) db.exec(`ALTER TABLE rooms ADD COLUMN ${col}`);
