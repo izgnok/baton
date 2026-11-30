@@ -157,8 +157,9 @@ struct ToolsPopover: View {
             if tools.loggingIn.contains(s.name) {
                 Text("로그인 중…").typo(.caption).foregroundStyle(Theme.sub).lineLimit(1).fixedSize()
             } else if on && s.status == "needsAuth" {
-                Button("로그인") { Task { await tools.login(s) } }
-                    .buttonStyle(TextButtonStyle(color: Theme.accentText))
+                // 초록(연결됨 배지 색)이면 연결된 걸로 읽힌다 → 로그인 필요 배지와 같은 주황
+                Button("로그인하기") { Task { await tools.login(s) } }
+                    .buttonStyle(TextButtonStyle(color: Theme.warnText))
                     .help("브라우저에서 인증해요")
             } else if on && s.status == "failed" {
                 Button("다시 연결") { Task { await tools.refresh() } }
