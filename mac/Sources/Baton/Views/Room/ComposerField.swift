@@ -19,6 +19,24 @@ private final class FieldTextView: NSTextView {
         }
     }
 
+    /// 서식 없는 입력칸은 클립보드에 글이 없으면 [붙여넣기] 를 꺼 버려 ⌘V 가 paste 까지 오지 않는다(화면 캡처 복사 등) → 이미지·파일이 있으면 켠다
+    override func validateUserInterfaceItem(_ item: NSValidatedUserInterfaceItem) -> Bool {
+        if item.action == #selector(paste(_:)), Self.hasAttachable { return true }
+        return super.validateUserInterfaceItem(item)
+    }
+
+    /// 메뉴(⌘V·우클릭)는 이쪽으로도 묻는다
+    override func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        if item.action == #selector(paste(_:)), Self.hasAttachable { return true }
+        return super.validateMenuItem(item)
+    }
+
+    private static var hasAttachable: Bool {
+        let pb = NSPasteboard.general
+        return pb.canReadObject(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true])
+            || pb.canReadObject(forClasses: [NSImage.self], options: nil)
+    }
+
     /// PNG 는 그대로, 그 밖의 형식(TIFF·JPEG·HEIC·PDF 등)은 PNG 로 바꾼다
     private static func clipboardPNG(_ pb: NSPasteboard) -> Data? {
         if let d = pb.data(forType: .png) { return d }
