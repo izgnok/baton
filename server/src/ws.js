@@ -280,6 +280,8 @@ export function attachWs(server, { db, files }) {
 
   return {
     queue,
+    /** 공유 파일이 바뀌었다고 방 멤버에게 알린다(HTTP 업로드가 부른다) */
+    sharedChanged: (roomId, userId) => broadcast(roomId, { type: MSG.SHARED_CHANGED, roomId, userId }),
     close: () => { for (const ws of wss.clients) ws.terminate(); wss.close(); },
   };
 }

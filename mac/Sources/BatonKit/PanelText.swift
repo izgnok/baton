@@ -38,7 +38,7 @@ public enum PanelText {
     /// 레포 카드 상태 점
     public enum RepoDot: Equatable, Sendable { case ok, receiving, localChanges, conflict, failed }
 
-    public static let noReposText = "Claude에게 어떤 레포로 작업할지 말해 보세요"
+    public static let noReposText = "채팅에서 \"insight로 작업하자\"처럼 말하면 Claude가 추가해요"
 
     /// 카드 첫 줄. 같은 이름 레포가 둘 이상이면 기준 브랜치를 붙여 구분한다(`insight · develop`)
     public static func repoTitle(name: String, baseBranch: String, sameName: Bool) -> String {

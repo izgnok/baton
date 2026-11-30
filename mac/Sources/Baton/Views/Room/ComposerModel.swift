@@ -36,6 +36,8 @@ final class ComposerModel {
     var selected = 0
     private(set) var note: String?
     private(set) var sending = false
+    /// 첨부 파일을 공유 폴더에 올리는 동안(큰 파일은 오래 걸린다)
+    private(set) var uploading = false
     private(set) var attachments: [Attachment] = []
     /// 파일을 끌어 입력창 위로 가져온 동안
     var dropTargeted = false
@@ -61,7 +63,7 @@ final class ComposerModel {
 
     // MARK: 첨부
 
-    /// 파일을 첨부 목록에 넣는다. 폴더·20MB 넘는 파일은 토스트로 알리고 그 파일만 뺀다
+    /// 파일을 첨부 목록에 넣는다. 폴더·2GB 넘는 파일은 토스트로 알리고 그 파일만 뺀다
     func addFiles(_ urls: [URL]) {
         for url in urls {
             let v = try? url.resourceValues(forKeys: [.isDirectoryKey, .fileSizeKey])
@@ -92,7 +94,9 @@ final class ComposerModel {
             case .image(let data): .object(["base64": .string(data.base64EncodedString())])
             }
         }
-        guard let r = try? await room.req("attachFiles", ["files": .array(files)], timeout: .seconds(300)),
+        uploading = true
+        defer { uploading = false }
+        guard let r = try? await room.req("attachFiles", ["files": .array(files)], timeout: .seconds(3600)),
               let paths = r["paths"]?.array?.compactMap(\.string), paths.count == pending.count else { return false }
         for (a, path) in zip(pending, paths) {
             if let i = attachments.firstIndex(where: { $0.id == a.id }) { attachments[i].uploaded = path }

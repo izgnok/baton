@@ -71,7 +71,13 @@ function setup({ finishError } = {}) {
   const http = {
     getTranscript: async () => null,
     getManifest: async () => [],
-    getShared: async () => Buffer.alloc(0),
+    downloadShared: async () => {},
+    // 큰 Claude 결과 파일: 올린 순서를 calls 에 남긴다
+    uploadShared: async (roomId, p, file, baseSha, opts) => {
+      if (http.uploadError) throw new Error(http.uploadError);
+      calls.push({ type: 'UPLOAD_SHARED', roomId, path: p, size: fs.statSync(file).size, baseSha, opts });
+      return { applied: true, conflict: false };
+    },
     // 가짜 서버: 조각 체인은 parts 에 쌓는다(codeStates 를 서버가 받은 것처럼 apply 로 반영)
     listCodeParts: async () => parts.map(({ file, ...p }) => p),
     downloadCodePart: async (room, repoId, n, file) => fs.copyFileSync(parts[n - 1].file, file),
@@ -125,7 +131,7 @@ test('정상: 신호 → 이벤트(system 제외) → finish, 올리는 값과 �
   const a = setup();
   const index = '- 메모 한 줄'; // 서버에서 내려받은 방 메모리 목차
   a.http.getManifest = async () => [{ path: 'memory/INDEX.md', sha256: sha(index) }];
-  a.http.getShared = async () => Buffer.from(index);
+  a.http.downloadShared = async (_r, _p, file) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, index); };
   const { result, rec } = await runDone(a, { FAKE_TRANSCRIPT: '{"t":1}\n', FAKE_SHARED_WRITE: 'outputs/r.md' });
   assert.deepEqual(result, { ok: true });
 
@@ -168,6 +174,27 @@ test('정상: 신호 → 이벤트(system 제외) → finish, 올리는 값과 �
 
   assert.deepEqual(a.closed, [42]);
   assert.equal(fs.existsSync(path.dirname(argAfter(rec.argv, '--mcp-config'))), false);
+});
+
+test('8MB 넘는 Claude 결과 파일은 RUN_FINISH 전에 흘려 올리고 sharedChanges 에서는 뺀다', async () => {
+  const a = setup();
+  const { result } = await runDone(a, { FAKE_TRANSCRIPT: '{"t":1}\n', FAKE_SHARED_WRITE: 'outputs/small.md', FAKE_SHARED_BIG: 'outputs/big.bin' });
+  assert.deepEqual(result, { ok: true });
+  const up = a.calls.findIndex((c) => c.type === 'UPLOAD_SHARED');
+  const fin = a.calls.findIndex((c) => c.type === MSG.RUN_FINISH);
+  assert.ok(up >= 0 && up < fin, '큰 파일이 먼저 올라간다');
+  assert.deepEqual(a.calls[up], { type: 'UPLOAD_SHARED', roomId: 5, path: 'outputs/big.bin', size: 9 * 1024 * 1024, baseSha: null, opts: { force: true } });
+  assert.deepEqual(a.calls[fin].payload.sharedChanges.map((c) => c.path), ['outputs/small.md']);
+  assert.equal(a.calls.filter((c) => c.type === 'UPLOAD_SHARED').length, 1);
+});
+
+test('큰 결과 파일 올리기가 실패하면 RUN_FINISH 없이 RUN_FAIL', async () => {
+  const a = setup();
+  a.http.uploadError = 'SERVER_UNREACHABLE';
+  const { result } = await runDone(a, { FAKE_TRANSCRIPT: '{"t":1}\n', FAKE_SHARED_BIG: 'outputs/big.bin' });
+  assert.deepEqual(result, { ok: false, error: 'SERVER_UNREACHABLE' });
+  assert.equal(a.calls.some((c) => c.type === MSG.RUN_FINISH), false);
+  assert.deepEqual(a.calls.at(-1), { type: MSG.RUN_FAIL, payload: { requestId: 42, reason: 'SERVER_UNREACHABLE' } });
 });
 
 test('runStart.fork 면 원래 세션 원본을 새 방 폴더에 받고 --resume <원래 id> --fork-session 으로 실행, 끝나면 새 세션 id 를 올린다', async () => {

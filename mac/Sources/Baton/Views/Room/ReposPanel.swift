@@ -84,10 +84,15 @@ struct ReposPanel: View {
         ScrollView {
             VStack(spacing: 8) {
                 if rm.items.isEmpty {
-                    Text(PanelText.noReposText)
-                        .typo(.ui).foregroundStyle(Theme.sub)
-                        .lineLimit(1).truncationMode(.tail).help(PanelText.noReposText)
-                        .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 4)
+                    // 빈 상태도 카드 모양으로(점선 테두리 — 아직 없는 자리)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("아직 레포가 없어요").typo(.uiStrong).foregroundStyle(Theme.text)
+                        Text(PanelText.noReposText).typo(.caption).foregroundStyle(Theme.sub)
+                            .lineLimit(3).fixedSize(horizontal: false, vertical: true)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(12)
+                    .overlay(RoundedRectangle(cornerRadius: Theme.radius).strokeBorder(Theme.line, style: StrokeStyle(lineWidth: 1, dash: [4, 3])))
                 }
                 ForEach(rm.items) { repo in
                     card(repo)
@@ -142,7 +147,13 @@ struct ReposPanel: View {
 
     private var readDirsCard: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("내 맥에서 함께 읽을 폴더").typo(.uiStrong).foregroundStyle(Theme.text).lineLimit(1)
+            HStack {
+                Text("내 맥에서 함께 읽을 폴더").typo(.uiStrong).foregroundStyle(Theme.text).lineLimit(1)
+                Spacer(minLength: 8)
+                Button("추가") { Task { await rm.addDir() } }
+                    .buttonStyle(TextButtonStyle(color: Theme.accentText))
+                    .help("Claude가 읽을 폴더를 골라요")
+            }
             // 툴팁은 줄 전체에(작은 ⓘ 아이콘에만 걸면 거의 안 뜬다)
             Text("내 요청에서만 읽어요(읽기 전용)").typo(.caption).foregroundStyle(Theme.sub).lineLimit(1)
                 .contentShape(Rectangle())
@@ -155,13 +166,14 @@ struct ReposPanel: View {
                     Text(ToolText.shortPath(d)).typo(.caption).foregroundStyle(Theme.text)
                         .lineLimit(1).truncationMode(.middle).help(d)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                    Button("빼기") { Task { await rm.removeDir(d) } }
-                        .buttonStyle(.baton(.onCardDanger, .small))
+                    Button { Task { await rm.removeDir(d) } } label: {
+                        Image(systemName: "xmark").font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(Theme.sub).frame(width: 20, height: 20).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help("목록에서 빼기(폴더는 그대로)")
                 }
             }
-            Button("폴더 추가") { Task { await rm.addDir() } }
-                .buttonStyle(.baton(.onCard, .small))
-                .padding(.top, 2)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .card(padding: 12)

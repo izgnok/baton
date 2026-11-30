@@ -391,6 +391,7 @@ export function createService({ emit, relaunch }) {
     return true;
   }
   const sharedDirOf = (roomId) => path.join(roomDirOf(Number(roomId)), 'shared');
+  const PREVIEW_MAX = 50 * 1024 * 1024;
 
   // 연결 안 된 방 레포가 있으면 홈 아래를 다시 찾는다(앱을 켠 뒤 clone 하거나 옮긴 레포). 1분에 한 번까지
   function rescanIfMissing() {
@@ -580,8 +581,16 @@ export function createService({ emit, relaunch }) {
       await syncShared(roomId).catch((e) => console.error('공유 파일 받기 실패', e));
       return r;
     },
+    // 미리보기용 읽기. 내 맥 사본이 있으면 그걸 읽고, 50MB 가 넘으면 읽지 않는다(2GB 파일을 통째로 메모리에 올리지 않게)
     readShared: async ({ roomId, path: p }) => {
       if (!client) throw new Error('NOT_LOGGED_IN');
+      let local = null;
+      try { local = safeJoin(sharedDirOf(roomId), p); } catch { throw new Error('FORBIDDEN'); }
+      const size = fs.statSync(local, { throwIfNoEntry: false })?.size;
+      if (size != null) {
+        if (size > PREVIEW_MAX) return { tooBig: true, size };
+        return { base64: fs.readFileSync(local).toString('base64') };
+      }
       return { base64: (await client.http.getShared(roomId, p)).toString('base64') };
     },
     answerApproval: ({ id, decision }) => {

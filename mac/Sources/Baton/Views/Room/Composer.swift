@@ -16,10 +16,19 @@ struct Composer: View {
             HStack(alignment: .bottom, spacing: 8) {
                 attachButton
                 field
-                Button("보내기") { cm.send() }
-                    .buttonStyle(.baton(.primary, .big))
-                    .disabled(cm.sending)
-                    .keyboardShortcut(.return, modifiers: .command) // Enter 는 입력칸이 처리한다
+                if cm.uploading {
+                    // 큰 첨부를 올리는 동안 보내기 버튼 자리에 진행 표시
+                    HStack(spacing: 6) {
+                        ProgressView().controlSize(.small)
+                        Text("올리는 중…").typo(.ui).foregroundStyle(Theme.sub)
+                    }
+                    .frame(height: 36)
+                } else {
+                    Button("보내기") { cm.send() }
+                        .buttonStyle(.baton(.primary, .big))
+                        .disabled(cm.sending)
+                        .keyboardShortcut(.return, modifiers: .command) // Enter 는 입력칸이 처리한다
+                }
             }
         }
         .padding(.horizontal, 20)

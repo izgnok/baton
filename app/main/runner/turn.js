@@ -166,7 +166,10 @@ export async function runTurn({
     if (tooBig.length) await send(MSG.RUN_EVENT, { requestId, event: { type: 'rooms_code_too_big', repos: tooBig } }).catch(() => {});
 
     const transcript = readTranscript({ cwd: roomDir, sessionId: result.sessionId });
-    const sharedChanges = collectChanges({ roomDir, snapshot });
+    // 큰 결과 파일은 RUN_FINISH 에 싣지 않고(웹소켓 한 메시지에 담기지 않는다) 먼저 흘려 올린다. 실패하면 실행도 실패
+    const collected = collectChanges({ roomDir, snapshot });
+    for (const c of collected.filter((x) => x.big)) await http.uploadShared(roomId, c.path, c.file, null, { force: true });
+    const sharedChanges = collected.filter((x) => !x.big);
     finishSent = true;
     await send(MSG.RUN_FINISH, {
       requestId, transcriptVersion: runStart.transcriptVersion, sessionId: result.sessionId, transcript, sharedChanges,

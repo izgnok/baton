@@ -1,4 +1,8 @@
 import fs from 'node:fs';
+import nodeHttp from 'node:http';
+import nodeHttps from 'node:https';
+import path from 'node:path';
+import { randomBytes } from 'node:crypto';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import WebSocket from 'ws';
@@ -150,6 +154,55 @@ export function createServerClient({ serverUrl, token, WebSocketImpl = WebSocket
     },
     getManifest: async (roomId) => (await get(`/rooms/${roomId}/shared-manifest`)).json(),
     getShared: async (roomId, p) => Buffer.from(await (await get(`/rooms/${roomId}/shared?path=${encodeURIComponent(p)}`)).arrayBuffer()),
+    /** 공유 파일을 file 로 흘려 저장한다(메모리에 모으지 않음). 임시 파일에 받은 뒤 rename, 실패하면 임시 파일을 지우고 던진다 */
+    downloadShared: async (roomId, p, file) => {
+      const res = await get(`/rooms/${roomId}/shared?path=${encodeURIComponent(p)}`);
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      const tmp = path.join(path.dirname(file), `.tmp-${randomBytes(6).toString('hex')}`);
+      try {
+        await pipeline(Readable.fromWeb(res.body), fs.createWriteStream(tmp));
+        fs.renameSync(tmp, file);
+      } catch (e) {
+        fs.rmSync(tmp, { force: true });
+        throw e;
+      }
+    },
+    /**
+     * 공유 파일을 흘려 올린다. source 는 파일 경로(스트림) 또는 Buffer. baseSha 는 올리기 전 내용의 sha(새 파일이면 null).
+     * force 면 충돌 검사 없이 덮는다 → {applied, conflict}. 서버 상한을 넘으면 FILE_TOO_LARGE
+     */
+    uploadShared: async (roomId, p, source, baseSha = null, { force = false } = {}) => {
+      const isFile = typeof source === 'string';
+      const size = isFile ? fs.statSync(source).size : source.length; // 파일이 없으면 요청을 만들기 전에 던진다
+      const u = new URL(`${base}/rooms/${roomId}/shared-upload?path=${encodeURIComponent(p)}&baseSha=${encodeURIComponent(baseSha ?? '')}${force ? '&force=1' : ''}`);
+      const headers = { 'content-length': String(size), authorization: `Bearer ${token}`, 'content-type': 'application/octet-stream' };
+      // fetch(undici)는 스트림 본문을 소켓보다 빨리 읽어 메모리에 쌓으므로 node:http 로 pipeline 한다
+      const { status, json } = await new Promise((resolve, reject) => {
+        let answered = false;
+        const req = (u.protocol === 'https:' ? nodeHttps : nodeHttp).request(u, { method: 'PUT', headers }, (res) => {
+          answered = true;
+          const chunks = [];
+          res.on('data', (c) => chunks.push(c));
+          res.on('error', () => reject(new Error('SERVER_UNREACHABLE')));
+          res.on('end', () => {
+            let body = {};
+            try { body = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { /* 본문 없음 */ }
+            resolve({ status: res.statusCode, json: body });
+            req.destroy(); // 서버가 본문을 다 받기 전에 답했으면(상한 초과 등) 더 보내지 않는다
+          });
+        });
+        // 서버가 상한 초과로 먼저 답하고 끊은 뒤의 쓰기 오류는 답을 받은 뒤라면 무시한다
+        req.on('error', () => { if (!answered) reject(new Error('SERVER_UNREACHABLE')); });
+        if (isFile) {
+          const body = fs.createReadStream(source);
+          body.on('error', (e) => { req.destroy(); reject(e); });
+          req.on('close', () => body.destroy());
+          body.pipe(req);
+        } else req.end(source);
+      });
+      if (status >= 400) throw new Error(status === 413 ? 'FILE_TOO_LARGE' : json.error ?? `HTTP_${status}`);
+      return json;
+    },
     /** 레포의 코드 조각 목록 → [{seq, prevSnapshot, snapshot, baseCommit, size}] (seq 순) */
     listCodeParts: async (roomId, repoId) => (await (await get(`/rooms/${roomId}/code/${repoId}`)).json()).parts,
     /** 조각 하나를 file 로 흘려 저장한다(메모리에 모으지 않음). 실패하면 반쯤 쓴 파일을 지우고 던진다 */

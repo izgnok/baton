@@ -29,7 +29,11 @@ function fakeHttp({ transcript = null, files = {} } = {}) {
     calls,
     getTranscript: async () => (calls.transcript++, transcript),
     getManifest: async () => (calls.manifest++, Object.entries(files).map(([p, c]) => ({ path: p, sha256: sha(c) }))),
-    getShared: async (_id, p) => (calls.shared.push(p), Buffer.from(files[p])),
+    downloadShared: async (_id, p, file) => {
+      calls.shared.push(p);
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, files[p]);
+    },
   };
 }
 
@@ -94,6 +98,41 @@ test('pull: manifest 에 나쁜 경로가 섞이면 BAD_PATH, 아무것도 쓰�
   await assert.rejects(pullRoom({ http, roomId: 1, roomDir, sessionId: null }), { message: 'BAD_PATH' });
   assert.deepEqual(fs.readdirSync(path.join(roomDir, 'shared')), []);
   assert.equal(http.calls.shared.length, 0);
+});
+
+test('collectChanges: 큰 파일은 내용을 읽지 않고 big 표시(파일 하나 상한·합계 상한), 지운 파일은 그대로', async () => {
+  const roomDir = roomDirOf(1);
+  const http = fakeHttp({ files: { 'gone.md': 'g' } });
+  const { snapshot } = await pullRoom({ http, roomId: 1, roomDir, sessionId: null });
+  const shared = path.join(roomDir, 'shared');
+  fs.rmSync(path.join(shared, 'gone.md'));
+  fs.writeFileSync(path.join(shared, 'a.bin'), Buffer.alloc(10));
+  fs.writeFileSync(path.join(shared, 'b.bin'), Buffer.alloc(60));
+  fs.writeFileSync(path.join(shared, 'c.bin'), Buffer.alloc(10));
+  fs.writeFileSync(path.join(shared, 'd.bin'), Buffer.alloc(30));
+  const out = collectChanges({ roomDir, snapshot, inlineMax: 50, inlineTotal: 45 });
+  // a(10) 포함, b(60)는 하나 상한 초과, c(10)·d(30): 합계 45 안에서 c 까지(20), d 는 50 이하지만 합계 초과
+  assert.deepEqual(out.map((c) => [c.path, c.big ?? false, c.contentBase64 === undefined ? 'x' : typeof c.contentBase64]), [
+    ['a.bin', false, 'string'], ['b.bin', true, 'x'], ['c.bin', false, 'string'], ['d.bin', true, 'x'], ['gone.md', false, 'object'],
+  ]);
+  assert.equal(out.find((c) => c.path === 'b.bin').file, path.join(shared, 'b.bin'));
+  // inlineMax -1 이면 지운 것 말고는 전부 big
+  assert.deepEqual(collectChanges({ roomDir, snapshot, inlineMax: -1 }).filter((c) => !c.big).map((c) => c.path), ['gone.md']);
+});
+
+test('collectChanges: 같은 크기·수정 시각이면 파일을 다시 읽지 않는다(캐시), 바뀌면 다시 읽는다', async () => {
+  const roomDir = roomDirOf(1);
+  const http = fakeHttp({ files: { 'a.md': 'aaaa' } });
+  const { snapshot } = await pullRoom({ http, roomId: 1, roomDir, sessionId: null });
+  const f = path.join(roomDir, 'shared', 'a.md');
+  fs.utimesSync(f, 1_700_000_000, 1_700_000_000); // 시각을 정수 초로 고정한다
+  assert.deepEqual(collectChanges({ roomDir, snapshot }), []);
+  // 내용만 몰래 바꾸고(크기·시각 그대로) 변경으로 안 보이면 다시 읽지 않은 것이다
+  fs.writeFileSync(f, 'bbbb');
+  fs.utimesSync(f, 1_700_000_000, 1_700_000_000);
+  assert.deepEqual(collectChanges({ roomDir, snapshot }), []);
+  fs.writeFileSync(f, 'cccc'); // 시각이 바뀌면 읽는다
+  assert.deepEqual(collectChanges({ roomDir, snapshot }).map((c) => c.path), ['a.md']);
 });
 
 test('collectChanges: 수정·추가·삭제', async () => {

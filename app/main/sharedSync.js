@@ -45,18 +45,20 @@ export function createSharedSync({ getClient, roomDirOf, isRunning, onConflict =
     const snap = loadSnap(roomId);
     if (!client || !snap) return; // 처음 받는 방은 올릴 기준이 없다
     const roomDir = roomDirOf(roomId);
-    const changes = collectChanges({ roomDir, snapshot: snap }).filter((c) => !junk(c.path))
-      .map((c) => ({ ...c, baseSha: snap.get(c.path) ?? null }));
+    const shared = path.join(roomDir, 'shared');
+    // inlineMax -1: 내용은 읽지 않고 파일마다 흘려 올린다. 지운 파일(big 아님)만 작은 메시지로 보낸다
+    const changes = collectChanges({ roomDir, snapshot: snap, inlineMax: -1 }).filter((c) => !junk(c.path));
     if (!changes.length) return;
-    const { conflicts } = await client.request(MSG.SHARED_PUT, { roomId, changes });
+    const removed = changes.filter((c) => !c.big).map((c) => ({ path: c.path, baseSha: snap.get(c.path) ?? null, contentBase64: null }));
+    // 내가 지운 파일을 남이 고쳤으면 그쪽을 살린다(충돌이어도 아무것도 안 한다)
+    if (removed.length) await client.request(MSG.SHARED_PUT, { roomId, changes: removed });
     const kept = [];
-    for (const p of conflicts) {
-      const c = changes.find((x) => x.path === p);
-      if (!c?.contentBase64) continue; // 내가 지운 파일을 남이 고쳤으면 그쪽을 살린다
-      const copy = conflictName(p);
-      const shared = path.join(roomDir, 'shared');
-      fs.renameSync(path.join(shared, p), path.join(shared, copy));
-      await client.request(MSG.SHARED_PUT, { roomId, changes: [{ path: copy, baseSha: null, contentBase64: c.contentBase64 }] });
+    for (const c of changes.filter((x) => x.big)) {
+      const { conflict } = await client.http.uploadShared(roomId, c.path, c.file, snap.get(c.path) ?? null);
+      if (!conflict) continue;
+      const copy = conflictName(c.path);
+      fs.renameSync(c.file, path.join(shared, copy));
+      await client.http.uploadShared(roomId, copy, path.join(shared, copy), null);
       kept.push(copy);
     }
     if (kept.length) onConflict(roomId, kept);

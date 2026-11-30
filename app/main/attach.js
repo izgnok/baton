@@ -1,8 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { MSG } from '@baton/shared/protocol.js';
 
-export const MAX_ATTACH_BYTES = 20 * 1024 * 1024;
+export const MAX_ATTACH_BYTES = 2 * 1024 ** 3; // 서버 공유 파일 상한과 같다
 const DIR = 'inputs';
 
 /** 채팅 글의 `@inputs/<이름>` 이 끊기지 않게 공백은 -, 경로 구분자·제어문자는 _, 앞의 점(숨김 파일)은 뗀다. 맥 파일 이름의 자모 분리(NFD)는 합친다 */
@@ -30,35 +29,37 @@ export function pastedName(now = new Date()) {
 }
 
 /**
- * 파일을 방 공유 폴더 inputs/ 에 올린다. 이름은 서버 목록 기준으로 겹치지 않게 정한다
+ * 파일을 방 공유 폴더 inputs/ 에 올린다. 이름은 서버 목록 기준으로 겹치지 않게 정한다. 파일은 메모리에 올리지 않고 흘려 보낸다
  * @param {{roomId: number, files: {path?: string, name?: string, base64?: string}[],
- *   client: {request: Function, http: {getManifest: (roomId: number) => Promise<{path: string}[]>}}, now?: Date}} p
+ *   client: {http: {getManifest: (roomId: number) => Promise<{path: string}[]>,
+ *     uploadShared: (roomId: number, path: string, source: string|Buffer, baseSha: string|null) => Promise<{conflict: boolean}>}},
+ *   now?: Date, maxBytes?: number}} p
  * @returns {Promise<{paths: string[]}>} `inputs/<이름>` 목록(files 와 같은 순서)
  */
-export async function attachFiles({ roomId, files, client, now = new Date() }) {
+export async function attachFiles({ roomId, files, client, now = new Date(), maxBytes = MAX_ATTACH_BYTES }) {
   if (!Array.isArray(files) || !files.length) throw new Error('INVALID_INPUT');
-  // 올리기 전에 전부 읽고 검사한다(하나라도 안 되면 아무것도 올리지 않는다)
+  // 올리기 전에 전부 검사한다(하나라도 안 되면 아무것도 올리지 않는다)
   const loaded = files.map((f) => {
-    let data;
+    let source;
     if (typeof f?.path === 'string') {
       let st;
       try { st = fs.statSync(f.path); } catch { throw new Error('NOT_FOUND'); }
       if (!st.isFile()) throw new Error('NOT_A_FILE');
-      if (st.size > MAX_ATTACH_BYTES) throw new Error('FILE_TOO_LARGE');
-      data = fs.readFileSync(f.path);
+      if (st.size > maxBytes) throw new Error('FILE_TOO_LARGE');
+      source = f.path;
     } else if (typeof f?.base64 === 'string') {
-      data = Buffer.from(f.base64, 'base64');
+      source = Buffer.from(f.base64, 'base64');
+      if (source.length > maxBytes) throw new Error('FILE_TOO_LARGE');
     } else throw new Error('INVALID_INPUT');
-    if (data.length > MAX_ATTACH_BYTES) throw new Error('FILE_TOO_LARGE');
-    return { name: cleanName(f.name ?? (f.path ? path.basename(f.path) : pastedName(now))), data };
+    return { name: cleanName(f.name ?? (f.path ? path.basename(f.path) : pastedName(now))), source };
   });
 
   const taken = new Set((await client.http.getManifest(roomId)).map((f) => f.path).filter((p) => p.startsWith(`${DIR}/`)).map((p) => p.slice(DIR.length + 1).normalize('NFC')));
   const paths = [];
-  for (const { name, data } of loaded) { // 파일 하나씩(웹소켓 한 번에 50MB 를 넘지 않게)
+  for (const { name, source } of loaded) { // 파일 하나씩
     const unique = uniqueName(name, taken);
-    const { conflicts } = await client.request(MSG.SHARED_PUT, { roomId, changes: [{ path: `${DIR}/${unique}`, baseSha: null, contentBase64: data.toString('base64') }] });
-    if (conflicts.length) throw new Error('ATTACH_CONFLICT');
+    const { conflict } = await client.http.uploadShared(roomId, `${DIR}/${unique}`, source, null);
+    if (conflict) throw new Error('ATTACH_CONFLICT');
     taken.add(unique);
     paths.push(`${DIR}/${unique}`);
   }

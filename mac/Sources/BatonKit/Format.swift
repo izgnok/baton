@@ -40,7 +40,7 @@ public enum Format {
         "INVALID_INPUT": "입력한 내용을 확인해 주세요",
         "EMPTY_REQUEST": "요청할 내용을 함께 적어 주세요",
         "NOT_FOUND": "찾을 수 없어요",
-        "FILE_TOO_LARGE": "파일이 너무 커요(20MB 까지)",
+        "FILE_TOO_LARGE": "파일이 너무 커요(2GB 까지)",
         "NOT_A_FILE": "폴더는 첨부할 수 없어요",
         "ATTACH_CONFLICT": "같은 이름의 파일이 동시에 올라왔어요. 다시 보내 주세요",
         "FORBIDDEN": "이 작업을 할 수 있는 권한이 없어요",

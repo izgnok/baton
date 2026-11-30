@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // 테스트용 가짜 claude: FAKE_STREAM 줄 출력, FAKE_STDERR, FAKE_EXIT, FAKE_RECORD,
-// FAKE_SLEEP_MS(출력 전 대기), FAKE_TRANSCRIPT(대화 원본 쓰기), FAKE_SHARED_WRITE(shared 아래 파일 쓰기),
+// FAKE_SLEEP_MS(출력 전 대기), FAKE_TRANSCRIPT(대화 원본 쓰기), FAKE_SHARED_WRITE(shared 아래 파일 쓰기), FAKE_SHARED_BIG(shared 아래 9MB 파일),
 // FAKE_REPO_WRITE(첫 --add-dir 폴더 아래 파일 쓰기), FAKE_REPO_WRITE_SEQ(JSON [파일…] — 실행할 때마다 다음 파일을 쓴다, 횟수는 FAKE_SEQ_FILE 에 기록), FAKE_REPO_GIT(첫 --add-dir 폴더에서 git 실행, JSON [[인자…], …])
 import fs from 'node:fs';
 import path from 'node:path';
@@ -35,6 +35,11 @@ if (process.env.FAKE_SHARED_WRITE) {
   const f = path.join(process.cwd(), 'shared', process.env.FAKE_SHARED_WRITE);
   fs.mkdirSync(path.dirname(f), { recursive: true });
   fs.writeFileSync(f, '결과물');
+}
+if (process.env.FAKE_SHARED_BIG) { // shared 아래에 9MB(RUN_FINISH 에 싣는 상한 8MB 초과) 파일
+  const f = path.join(process.cwd(), 'shared', process.env.FAKE_SHARED_BIG);
+  fs.mkdirSync(path.dirname(f), { recursive: true });
+  fs.writeFileSync(f, Buffer.alloc(9 * 1024 * 1024, 7));
 }
 if (process.env.FAKE_REPO_WRITE) {
   const argv = process.argv.slice(2);

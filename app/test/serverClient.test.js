@@ -185,3 +185,64 @@ test('코드 조각: uploadBundle → RUN_FINISH codeStates → listCodeParts·d
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test('공유 파일: uploadShared(경로·Buffer) → downloadShared 가 같은 바이트, 충돌·force·같은 내용, 받다 실패하면 임시 파일 없음', async () => {
+  const a = await newUser();
+  const b = await newUser();
+  const A = await connectedClient(a.token);
+  const B = await connectedClient(b.token);
+  const room = await A.request(MSG.ROOM_CREATE, { name: '공유' });
+  await B.request(MSG.ROOM_JOIN, { inviteCode: room.inviteCode });
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'rooms-shared-files-'));
+  try {
+    const changed = new Promise((resolve) => B.on(MSG.SHARED_CHANGED, resolve));
+    const src = path.join(tmp, 'src.bin');
+    const data = crypto.randomBytes(3 * 1024 * 1024 + 5); // 여러 조각
+    fs.writeFileSync(src, data);
+    assert.deepEqual(await A.http.uploadShared(room.id, 'inputs/큰 파일.bin', src, null), { applied: true, conflict: false });
+    assert.equal((await changed).roomId, room.id);
+
+    const out = path.join(tmp, 'deep', 'dir', 'out.bin');
+    await B.http.downloadShared(room.id, 'inputs/큰 파일.bin', out);
+    assert.deepEqual(fs.readFileSync(out), data);
+    assert.deepEqual(fs.readdirSync(path.dirname(out)), ['out.bin']); // 임시 파일은 rename 으로 사라진다
+    assert.deepEqual((await A.http.getManifest(room.id)).map((f) => f.sha256), [crypto.createHash('sha256').update(data).digest('hex')]);
+
+    // Buffer 로도 올린다. 같은 내용은 무시, 낡은 기준은 충돌, force 는 덮는다
+    assert.deepEqual(await A.http.uploadShared(room.id, 'inputs/큰 파일.bin', data, null), { applied: false, conflict: false });
+    assert.deepEqual(await A.http.uploadShared(room.id, 'inputs/큰 파일.bin', Buffer.from('mine'), null), { applied: false, conflict: true });
+    assert.deepEqual(await A.http.uploadShared(room.id, 'inputs/큰 파일.bin', Buffer.from('mine'), null, { force: true }), { applied: true, conflict: false });
+    const small = path.join(tmp, 'small');
+    await A.http.downloadShared(room.id, 'inputs/큰 파일.bin', small);
+    assert.equal(fs.readFileSync(small, 'utf8'), 'mine');
+
+    // 서버 오류 코드 그대로. 받다 실패하면 대상 파일도 임시 파일도 만들지 않는다
+    const miss = path.join(tmp, 'miss');
+    await assert.rejects(B.http.downloadShared(room.id, 'nope.bin', miss), { message: 'NOT_FOUND' });
+    assert.deepEqual(fs.readdirSync(tmp).filter((n) => n === 'miss' || n.startsWith('.tmp-')), []);
+    await assert.rejects(A.http.uploadShared(room.id, '../x', Buffer.from('x'), null), { message: 'BAD_PATH' });
+    await assert.rejects(A.http.uploadShared(room.id, 'x', path.join(tmp, 'nope'), null), { code: 'ENOENT' });
+    const c = await newUser();
+    await assert.rejects((await connectedClient(c.token)).http.uploadShared(room.id, 'x', Buffer.from('x'), null), { message: 'FORBIDDEN' });
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('공유 파일: 서버 상한을 넘으면 FILE_TOO_LARGE', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rooms-shared-small-'));
+  const small = await startServer({ port: 0, dataDir: dir, maxShared: 1000 });
+  try {
+    const u = `http://localhost:${small.port}`;
+    const a = await signup(u, { email: 'small-a@x.com', password: 'password1', name: 'a' });
+    const A = createServerClient({ serverUrl: u, token: a.token, ...fast });
+    clients.push(A);
+    await untilStatus(A, (st) => st.connected);
+    const room = await A.request(MSG.ROOM_CREATE, { name: '작은 상한' });
+    await assert.rejects(A.http.uploadShared(room.id, 'big.bin', crypto.randomBytes(2 * 1024 * 1024), null), { message: 'FILE_TOO_LARGE' });
+    assert.deepEqual(await A.http.uploadShared(room.id, 'ok.bin', crypto.randomBytes(1000), null), { applied: true, conflict: false });
+  } finally {
+    await small.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

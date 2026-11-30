@@ -42,7 +42,7 @@ import Testing
         #expect(PanelText.repoNote(.failed) == "맞추지 못했어요")
         #expect(PanelText.repoNote(.ok) == nil)
         #expect(PanelText.repoNote(.receiving) == nil)
-        #expect(PanelText.noReposText == "Claude에게 어떤 레포로 작업할지 말해 보세요")
+        #expect(PanelText.noReposText == "채팅에서 \"insight로 작업하자\"처럼 말하면 Claude가 추가해요")
     }
 
     @Test func repoTooltip() {

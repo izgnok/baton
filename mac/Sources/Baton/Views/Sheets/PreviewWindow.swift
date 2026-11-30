@@ -15,6 +15,8 @@ final class PreviewState {
         case image(NSImage)
         case pdf(PDFDocument)
         case unsupported
+        /// 커서 미리보기로 읽지 않은 파일(기본 앱으로 열기)
+        case tooBig
     }
     enum Mode { case view, edit }
     /// 저장하지 않은 변경이 있을 때 확인을 받는 동작
@@ -59,8 +61,12 @@ final class PreviewState {
             }
             fileURL = URL(fileURLWithPath: p)
         }
-        guard let j = try? await room.req("readShared", ["path": .string(path)], toast: initial),
-              let d = j["base64"]?.string.flatMap({ Data(base64Encoded: $0) }) else {
+        guard let j = try? await room.req("readShared", ["path": .string(path)], toast: initial) else {
+            if initial { forceClose?() }
+            return
+        }
+        if j["tooBig"]?.bool == true { content = .tooBig; edit = .notText; return }
+        guard let d = j["base64"]?.string.flatMap({ Data(base64Encoded: $0) }) else {
             if initial { forceClose?() }
             return
         }
@@ -225,6 +231,14 @@ struct PreviewView: View {
     private var folder: String { PreviewText.folder(state.path) }
     private var editing: Bool { state.mode == .edit }
 
+    private func notice(_ text: String) -> some View {
+        VStack(spacing: 8) {
+            Image(systemName: "doc").font(.system(size: 28)).foregroundStyle(Theme.sub)
+            Text(text).typo(.ui).foregroundStyle(Theme.sub)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             header
@@ -322,11 +336,9 @@ struct PreviewView: View {
             case .pdf(let doc)?:
                 PDFPreview(document: doc)
             case .unsupported?:
-                VStack(spacing: 8) {
-                    Image(systemName: "doc").font(.system(size: 28)).foregroundStyle(Theme.sub)
-                    Text("미리보기를 지원하지 않는 파일이에요. 기본 앱으로 열어 주세요").typo(.ui).foregroundStyle(Theme.sub)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                notice("미리보기를 지원하지 않는 파일이에요. 기본 앱으로 열어 주세요")
+            case .tooBig?:
+                notice("파일이 커서 미리보기를 못 해요. 기본 앱으로 열어 주세요")
             }
         }
     }

@@ -27,14 +27,17 @@ test('붙여넣은 이미지 이름', () => {
 
 function fakeClient(existing = []) {
   const store = new Map(existing.map((p) => [p, Buffer.from('x')]));
-  const requests = [];
+  const uploads = [];
   return {
-    store, requests,
-    http: { getManifest: async () => [...store.keys()].map((p) => ({ path: p })) },
-    request: async (_type, { changes }) => {
-      requests.push(changes);
-      for (const c of changes) store.set(c.path, Buffer.from(c.contentBase64, 'base64'));
-      return { applied: changes.map((c) => c.path), conflicts: [] };
+    store, uploads,
+    http: {
+      getManifest: async () => [...store.keys()].map((p) => ({ path: p })),
+      // 파일 경로는 그 내용을, Buffer 는 그대로 서버에 올린 것으로 친다
+      uploadShared: async (_roomId, p, source, baseSha) => {
+        uploads.push({ path: p, baseSha, kind: typeof source === 'string' ? 'file' : 'buffer' });
+        store.set(p, typeof source === 'string' ? fs.readFileSync(source) : source);
+        return { applied: true, conflict: false };
+      },
     },
   };
 }
@@ -52,27 +55,35 @@ test('파일·붙여넣기 바이트를 inputs/ 에 올린다. 이름은 서버 
     assert.deepEqual(paths, ['inputs/보고서-최종-2.pdf', 'inputs/붙여넣은-이미지-20261130-140509.png', 'inputs/a.txt', 'inputs/a-2.txt']);
     assert.equal(c.store.get(paths[0]).toString(), 'pdf');
     assert.equal(c.store.get(paths[1]).toString(), 'png');
-    assert.ok(c.requests.every((r) => r.length === 1 && r[0].baseSha === null)); // 한 요청에 파일 하나
+    assert.deepEqual(c.uploads.map((u) => [u.baseSha, u.kind]), [[null, 'file'], [null, 'buffer'], [null, 'buffer'], [null, 'buffer']]); // 파일은 경로로(스트림), 붙여넣기는 바이트로
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
 
-test('20MB 넘는 파일은 아무것도 올리지 않고 FILE_TOO_LARGE', async () => {
+test('상한은 2GB. 넘는 파일은 아무것도 올리지 않고 FILE_TOO_LARGE(테스트는 작은 상한을 넣는다)', async () => {
+  assert.equal(MAX_ATTACH_BYTES, 2 * 1024 ** 3);
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'attach-'));
   try {
     const big = path.join(dir, 'big.bin');
-    fs.writeFileSync(big, Buffer.alloc(MAX_ATTACH_BYTES + 1));
+    fs.writeFileSync(big, Buffer.alloc(101));
     fs.writeFileSync(path.join(dir, 'ok.txt'), 'ok');
     const c = fakeClient();
-    await assert.rejects(attachFiles({ roomId: 1, client: c, files: [{ path: path.join(dir, 'ok.txt') }, { path: big }] }), { message: 'FILE_TOO_LARGE' });
-    await assert.rejects(attachFiles({ roomId: 1, client: c, files: [{ name: 'x', base64: Buffer.alloc(MAX_ATTACH_BYTES + 1).toString('base64') }] }), { message: 'FILE_TOO_LARGE' });
-    assert.equal(c.requests.length, 0);
-    fs.writeFileSync(big, Buffer.alloc(MAX_ATTACH_BYTES)); // 딱 20MB 는 된다
-    assert.deepEqual((await attachFiles({ roomId: 1, client: c, files: [{ path: big }] })).paths, ['inputs/big.bin']);
+    const maxBytes = 100;
+    await assert.rejects(attachFiles({ roomId: 1, client: c, maxBytes, files: [{ path: path.join(dir, 'ok.txt') }, { path: big }] }), { message: 'FILE_TOO_LARGE' });
+    await assert.rejects(attachFiles({ roomId: 1, client: c, maxBytes, files: [{ name: 'x', base64: Buffer.alloc(101).toString('base64') }] }), { message: 'FILE_TOO_LARGE' });
+    assert.equal(c.uploads.length, 0);
+    fs.writeFileSync(big, Buffer.alloc(100)); // 딱 상한은 된다
+    assert.deepEqual((await attachFiles({ roomId: 1, client: c, maxBytes, files: [{ path: big }] })).paths, ['inputs/big.bin']);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('같은 이름이 동시에 올라와 충돌이면 ATTACH_CONFLICT', async () => {
+  const c = fakeClient();
+  c.http.uploadShared = async () => ({ applied: false, conflict: true });
+  await assert.rejects(attachFiles({ roomId: 1, client: c, files: [{ name: 'a.txt', base64: '' }] }), { message: 'ATTACH_CONFLICT' });
 });
 
 test('없는 파일·폴더·빈 목록', async () => {

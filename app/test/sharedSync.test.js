@@ -8,13 +8,26 @@ import { createSharedSync, _test } from '../main/sharedSync.js';
 
 const sha = (s) => createHash('sha256').update(s).digest('hex');
 
-// 서버 대신: 파일 목록(path → 내용)과 shared.put 처리
+// 서버 대신: 파일 목록(path → 내용), 흘려 올리기(uploadShared)와 지운 파일용 shared.put 처리
 function fakeServer(files) {
   const puts = [];
+  const uploads = [];
   const http = {
     getManifest: async () => Object.entries(files).map(([p, c]) => ({ path: p, sha256: sha(c) })).sort((a, b) => (a.path < b.path ? -1 : 1)),
-    getShared: async (_r, p) => Buffer.from(files[p]),
+    downloadShared: async (_r, p, file) => {
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, files[p]);
+    },
     getTranscript: async () => null,
+    uploadShared: async (_r, p, source, baseSha) => {
+      uploads.push([p, baseSha]);
+      const cur = files[p] === undefined ? null : sha(files[p]);
+      const content = fs.readFileSync(source, 'utf8');
+      if (cur === sha(content)) return { applied: false, conflict: false };
+      if (cur !== baseSha) return { applied: false, conflict: true };
+      files[p] = content;
+      return { applied: true, conflict: false };
+    },
   };
   const client = {
     http,
@@ -24,12 +37,12 @@ function fakeServer(files) {
       for (const c of changes) {
         const cur = files[c.path] === undefined ? null : sha(files[c.path]);
         if (cur !== c.baseSha) { conflicts.push(c.path); continue; }
-        if (c.contentBase64 === null) delete files[c.path]; else files[c.path] = Buffer.from(c.contentBase64, 'base64').toString();
+        delete files[c.path];
       }
       return { applied: [], conflicts };
     },
   };
-  return { client, puts };
+  return { client, puts, uploads };
 }
 
 function setup(files) {
@@ -47,14 +60,15 @@ function setup(files) {
 test('처음 받을 땐 올리지 않고, 그 뒤 직접 고친 파일만 기준 sha 와 함께 올린다', async () => {
   const t = setup({ 'outputs/a.md': 'v1', 'memory/INDEX.md': 'i' });
   await t.ss.sync(1);
-  assert.equal(t.srv.puts.length, 0);
+  assert.equal(t.srv.uploads.length, 0);
   assert.equal(fs.readFileSync(path.join(t.shared, 'outputs/a.md'), 'utf8'), 'v1');
 
   fs.writeFileSync(path.join(t.shared, 'outputs/a.md'), 'mine');
   fs.writeFileSync(path.join(t.shared, 'outputs/.DS_Store'), 'x'); // 숨김 파일은 올리지 않는다
   fs.writeFileSync(path.join(t.shared, 'new.md'), 'n');
   await t.ss.sync(1);
-  assert.deepEqual(t.srv.puts[0].map((c) => [c.path, c.baseSha]), [['new.md', null], ['outputs/a.md', sha('v1')]]);
+  assert.deepEqual(t.srv.uploads, [['new.md', null], ['outputs/a.md', sha('v1')]]); // 파일마다 흘려 올린다
+  assert.equal(t.srv.puts.length, 0);
   assert.equal(t.files['outputs/a.md'], 'mine');
   assert.equal(t.files['new.md'], 'n');
 });
@@ -79,6 +93,7 @@ test('실행 중인 방은 건너뛰고, 직접 지운 파일은 서버에서도
   fs.rmSync(path.join(t.shared, 'a.md'));
   await t.ss.sync(1);
   assert.equal(t.files['a.md'], undefined);
+  assert.deepEqual(t.srv.puts[0].map((c) => [c.path, c.baseSha, c.contentBase64]), [['a.md', sha('v1'), null]]); // 지운 파일만 shared.put
 
   let running = true;
   const ss2 = createSharedSync({ getClient: () => t.srv.client, roomDirOf: () => t.roomDir, isRunning: () => running, watch: () => ({ on() {}, close() {} }) });

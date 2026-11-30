@@ -34,9 +34,10 @@ function readJson(req, res) {
 }
 
 /**
- * @param {{db: import('node:sqlite').DatabaseSync, files: ReturnType<typeof import('./files.js').createFileStore>, commit?: string|null}} deps
+ * @param {{db: import('node:sqlite').DatabaseSync, files: ReturnType<typeof import('./files.js').createFileStore>, commit?: string|null,
+ *   onSharedChanged?: (roomId: number, userId: number) => void}} deps onSharedChanged: 공유 파일이 바뀐 것을 방에 알린다(웹소켓 쪽)
  */
-export function createHttpHandler({ db, files, commit = null }) {
+export function createHttpHandler({ db, files, commit = null, onSharedChanged = () => {} }) {
   async function auth(req, res, isSignup) {
     const body = await readJson(req, res);
     if (!body) return;
@@ -47,13 +48,19 @@ export function createHttpHandler({ db, files, commit = null }) {
     }
   }
 
-  function roomFile(req, res, url, m) {
+  // Bearer 토큰의 사용자가 그 방 멤버인지 본다. 아니면 응답까지 보내고 undefined
+  function memberOf(req, res, roomId) {
     const token = /^Bearer (.+)$/.exec(req.headers.authorization ?? '')?.[1];
     const user = token && userByToken(db, token);
-    if (!user) return fail(res, 401, 'UNAUTHENTICATED');
+    if (!user) return void fail(res, 401, 'UNAUTHENTICATED');
+    if (!db.prepare('SELECT 1 FROM rooms WHERE id = ?').get(roomId)) return void fail(res, 404, 'NOT_FOUND');
+    if (!isMember(db, user.id, roomId)) return void fail(res, 403, 'FORBIDDEN');
+    return user;
+  }
+
+  function roomFile(req, res, url, m) {
     const roomId = Number(m[1]);
-    if (!db.prepare('SELECT 1 FROM rooms WHERE id = ?').get(roomId)) return fail(res, 404, 'NOT_FOUND');
-    if (!isMember(db, user.id, roomId)) return fail(res, 403, 'FORBIDDEN');
+    if (!memberOf(req, res, roomId)) return;
     try {
       if (m[3] !== undefined) { // 코드 조각: 목록(JSON) 또는 한 조각(바이트 스트림)
         const repoId = Number(m[3]);
@@ -70,7 +77,10 @@ export function createHttpHandler({ db, files, commit = null }) {
         return t === null ? (res.writeHead(204), res.end()) : send(res, 200, t, 'text/plain; charset=utf-8');
       }
       if (m[2] === 'shared-manifest') return send(res, 200, files.manifest(roomId));
-      return send(res, 200, files.readShared(roomId, url.searchParams.get('path')), 'application/octet-stream');
+      const f = files.openShared(roomId, url.searchParams.get('path')); // 공유 파일: 바이트 스트림
+      res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-length': f.size });
+      f.stream.on('error', () => res.destroy());
+      return void f.stream.pipe(res);
     } catch (e) {
       return fail(res, e.message === 'BAD_PATH' ? 400 : e.message === 'NOT_FOUND' ? 404 : 500,
         e.message === 'BAD_PATH' || e.message === 'NOT_FOUND' ? e.message : 'INTERNAL');
@@ -102,6 +112,29 @@ export function createHttpHandler({ db, files, commit = null }) {
     }
   }
 
+  // 공유 파일 업로드: 본문은 메모리에 모으지 않고 스트림으로 저장한다. force=1 이면 충돌 검사 없이 덮는다
+  async function sharedUpload(req, res, url, m) {
+    const roomId = Number(m[1]);
+    const user = memberOf(req, res, roomId);
+    if (!user) return;
+    // 본문을 읽지 않고 답한다. 연결은 끊지 않는다(RST 로 응답이 클라이언트에 닿기 전에 사라지지 않게) — 남은 본문은 노드가 버린다
+    const early = (status, error) => fail(res, status, error);
+    if (Number(req.headers['content-length']) > files.maxShared) return early(413, 'FILE_TOO_LARGE'); // 읽기 전에 거른다
+    try {
+      const r = await files.receiveShared(roomId, url.searchParams.get('path'), url.searchParams.get('baseSha') || null, req,
+        { force: url.searchParams.get('force') === '1' });
+      if (r.applied) onSharedChanged(roomId, user.id);
+      send(res, 200, r);
+    } catch (e) {
+      if (!res.writable) return; // 업로드 중 끊김: 임시 파일은 receiveShared 가 지웠다
+      if (e.message === 'FILE_TOO_LARGE') return early(413, 'FILE_TOO_LARGE');
+      if (e.message === 'BAD_PATH') return early(400, 'BAD_PATH');
+      if (req.destroyed) return; // 끊김
+      console.error(e);
+      fail(res, 500, 'INTERNAL');
+    }
+  }
+
   return (req, res) => {
     const url = new URL(req.url, 'http://localhost');
     if (req.method === 'POST' && (url.pathname === '/signup' || url.pathname === '/login')) {
@@ -110,6 +143,8 @@ export function createHttpHandler({ db, files, commit = null }) {
     if (req.method === 'GET' && url.pathname === '/version') return send(res, 200, { commit });
     const up = /^\/rooms\/(\d+)\/code-upload$/.exec(url.pathname);
     if (req.method === 'PUT' && up) return void codeUpload(req, res, url, up);
+    const su = /^\/rooms\/(\d+)\/shared-upload$/.exec(url.pathname);
+    if (req.method === 'PUT' && su) return void sharedUpload(req, res, url, su);
     const m = /^\/rooms\/(\d+)\/(?:(transcript|shared-manifest|shared)|code\/(\d+)(?:\/(\d+))?)$/.exec(url.pathname);
     if (req.method === 'GET' && m) return roomFile(req, res, url, m);
     return fail(res, 404, 'NOT_FOUND');

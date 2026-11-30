@@ -131,7 +131,7 @@ import Testing
         // Claude 에게 보낼 때: 앞에 @claude, 파일 줄은 글 끝에 그대로
         #expect(Complete.outgoing(Complete.withAttachments("이거 봐줘", paths: ["inputs/a.png"]), toClaude: true) == "@claude 이거 봐줘\n@inputs/a.png")
         #expect(Complete.outgoing(Complete.withAttachments("점심", paths: ["inputs/a.png"]), toClaude: false) == "점심\n@inputs/a.png")
-        #expect(Complete.maxAttachBytes == 20 * 1024 * 1024)
+        #expect(Complete.maxAttachBytes == 2 * 1024 * 1024 * 1024)
     }
 
     @Test func outgoingText() {
