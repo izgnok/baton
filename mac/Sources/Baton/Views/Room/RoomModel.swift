@@ -125,6 +125,8 @@ struct ChatMessage: Identifiable, Equatable {
     let requestId: Int?
     let error: String?
     let createdAt: Double
+    /// claude_request 만: 첫 답이 끝난 시각(없으면 nil). 상태는 그 뒤에도 백그라운드가 끝날 때까지 running
+    let answeredAt: Double?
     /// claude_event 만. 마크다운 해석을 한 번만 하려고 미리 해 둔다
     let event: ParsedEvent?
 
@@ -139,6 +141,7 @@ struct ChatMessage: Identifiable, Equatable {
         requestId = j["requestId"]?.int
         error = j["error"]?.string
         createdAt = j["createdAt"]?.number ?? 0
+        answeredAt = j["answeredAt"]?.number
         event = kind == "claude_event" ? ParsedEvent(id: id, body: body, at: createdAt) : nil
     }
 }
@@ -184,6 +187,10 @@ final class RoomModel {
     var myPermission = ComposerText.defaultPermission
     /// 백그라운드 작업 칸에 보일 작업(돌고 있는 것 + 마지막 작업 요청에서 끝난 것)
     private(set) var background: [BackgroundTask] = []
+    /// 요청별 돌고 있는(ambient 아닌) 백그라운드 작업 수. 상태 줄 "답 끝남 · 백그라운드 n개"
+    private(set) var runningBackground: [Int: Int] = [:]
+    /// [중단]을 눌러 응답을 기다리는 작업 id("멈추는 중…")
+    private(set) var stopping: Set<String> = []
     var tab: String
     var loaded = false
     private(set) var items: [ChatItem] = []
@@ -454,6 +461,40 @@ final class RoomModel {
         Task { _ = try? await app.call("injectRequest", .object(["roomId": .number(Double(roomId)), "requestId": .number(Double(requestId))])) }
     }
 
+    // MARK: 백그라운드 작업 중단·상세
+
+    /// [중단]은 그 작업을 띄운 요청의 요청자 또는 방장만
+    func canStop(_ t: BackgroundTask) -> Bool {
+        isOwner || messages.first { $0.id == t.requestId }?.userId == me
+    }
+
+    /// 확인 없이 멈춘다. 응답이 올 때까지 줄에 "멈추는 중…", 실패하면 토스트(call 이 띄운다)
+    func stopTask(_ t: BackgroundTask) {
+        guard stopping.insert(t.id).inserted else { return }
+        Task {
+            _ = try? await req("stopTask", ["requestId": .number(Double(t.requestId)), "taskId": .string(t.id)])
+            // 성공이면 곧 task_notification 으로 줄이 끝남으로 옮겨 간다. 그러지 않아도 잠시 뒤 [중단]을 다시 보인다
+            try? await Task.sleep(for: .seconds(5))
+            stopping.remove(t.id)
+        }
+    }
+
+    /// 실행 중인 맥에서 읽은 지금까지의 출력. 실패하면 오류 코드를 돌려준다(NOT_RUNNING 등)
+    func taskOutput(_ t: BackgroundTask) async -> Result<(text: String, truncated: Bool), CoreError> {
+        do {
+            let r = try await req("taskOutput", ["requestId": .number(Double(t.requestId)), "taskId": .string(t.id)], timeout: .seconds(30), toast: false)
+            return .success((r["output"]?.string ?? "", r["truncated"]?.bool == true))
+        } catch {
+            return .failure(error as? CoreError ?? .notRunning)
+        }
+    }
+
+    /// 상세 시트의 전체 설명(명령 원문·지시문)
+    func taskDetail(_ t: BackgroundTask) -> String {
+        let run = messages.compactMap { $0.kind == "claude_event" && $0.requestId == t.requestId ? $0.event : nil }.flatMap(\.run)
+        return BackgroundTasks.fullDetail(t, events: run)
+    }
+
     /// 이 방에 실행 중인 Claude 요청이 있는지
     var hasRunningRequest: Bool { messages.contains { $0.kind == "claude_request" && $0.status == "running" } }
 
@@ -491,8 +532,15 @@ final class RoomModel {
         // 답 블록은 놓일 말풍선(anchor) 아래에 붙인다. anchor 가 목록에 없으면 실행한 요청 아래로
         var blocksAfter: [Int: [ChatItem]] = [:]
         var bgPerRequest: [[BackgroundTask]] = []
+        var bgRunning: [Int: Int] = [:]
         for m in requests {
-            bgPerRequest.append(BackgroundTasks.build((events[m.id] ?? []).flatMap(\.run), requestRunning: m.status == "running"))
+            let list = BackgroundTasks.build((events[m.id] ?? []).flatMap(\.run), requestRunning: m.status == "running").map { t -> BackgroundTask in
+                var t = t
+                t.requestId = m.id
+                return t
+            }
+            bgPerRequest.append(list)
+            bgRunning[m.id] = list.filter { $0.running && !$0.ambient }.count
             for (anchor, block) in claudeBlocks(m, events[m.id] ?? []) {
                 blocksAfter[byId[anchor] == nil ? m.id : anchor, default: []].append(block)
             }
@@ -520,6 +568,7 @@ final class RoomModel {
         items = out
         let bg = BackgroundTasks.visible(perRequest: bgPerRequest)
         if bg != background { background = bg }
+        if bgRunning != runningBackground { runningBackground = bgRunning }
         if follow { version += 1 }
     }
 
@@ -533,12 +582,24 @@ final class RoomModel {
         let secs = RunProgress.thinkingSeconds(run)
         let finished = RunProgress.finishedToolIds(run)
 
+        // 블록: 요청 아래(0번) + 끼워 넣은 요청이 들어갈 때마다 그 말풍선 아래 + 답이 끝난 뒤 백그라운드 작업이 끝날 때마다 같은 말풍선 아래(공지 줄이 맨 위)
         var anchors = [req.id]
         var since = [req.createdAt]
+        var notices: [ClaudePart?] = [nil]
+        var injected: Set<Int> = []
         var segOf: [Int] = []
         for e in events {
             // 같은 요청의 두 번째 표시(들어감 → 읽음)는 건너뛴다
-            if let id = e.injectReadId, !anchors.contains(id) { anchors.append(id); since.append(e.at) }
+            if let id = e.injectReadId, id != req.id, injected.insert(id).inserted { anchors.append(id); since.append(e.at); notices.append(nil) }
+            // 답 끝남 표시는 서버가 이벤트로 중계하지 않고 요청의 answeredAt 에만 남긴다. 그 뒤에 온 주 에이전트의 작업 끝남 알림마다 나눈다
+            if let done = req.answeredAt {
+                for r in e.run where e.at > done {
+                    guard case .mainTaskDone(_, let name, let status) = r.kind else { continue }
+                    anchors.append(anchors[anchors.count - 1])
+                    since.append(e.at)
+                    notices.append(.notice(key: "bg:\(r.key)", text: BackgroundTasks.noticeText(name: name, status: status), warn: status != .completed))
+                }
+            }
             segOf.append(anchors.count - 1)
         }
 
@@ -566,6 +627,7 @@ final class RoomModel {
         for k in anchors.indices {
             let last = k == anchors.count - 1
             var parts = render(grouped.top.filter { $0.seg == k })
+            if let n = notices[k] { parts.insert(n, at: 0) }
             // 끝난 답에는, 이 답에서 outputs 에 쓴 시각화 파일 중 글에 `@outputs/…` 줄로 안 적은 것을 카드로 붙인다
             if last && !running { parts += Self.writtenVisuals(events.flatMap(\.parts), shown: parts, requestId: req.id) }
             var progress: ProgressLine?

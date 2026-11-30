@@ -156,7 +156,8 @@ struct RequestMeta: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            StatusBadge(status: m.status)
+            // 첫 답은 끝났고 백그라운드 작업만 도는 중: "실행 중" 대신 "답 끝남 · 백그라운드 n개"
+            StatusBadge(status: m.status, text: m.status == "running" && m.answeredAt != nil ? BackgroundTasks.answeredText(running: model.runningBackground[m.id] ?? 0) : nil)
             if (m.status == "failed" || m.status == "held"), let err = m.error {
                 let text = Format.failText(err)
                 Text(text).typo(.ui).foregroundStyle(Theme.dangerText).lineLimit(1).truncationMode(.tail).help(text)
@@ -180,6 +181,8 @@ struct RequestMeta: View {
 
 struct StatusBadge: View {
     let status: String
+    /// 상태 문구를 바꿔 보일 때
+    var text: String?
 
     private var colors: (bg: Color, fg: Color) {
         switch status {
@@ -192,7 +195,7 @@ struct StatusBadge: View {
     }
 
     var body: some View {
-        Text(Format.statusText[status] ?? status)
+        Text(text ?? Format.statusText[status] ?? status)
             .typo(.captionStrong).foregroundStyle(colors.fg)
             .padding(.horizontal, 8).frame(height: 20)
             .background(RoundedRectangle(cornerRadius: Theme.radius).fill(colors.bg))
@@ -219,7 +222,7 @@ struct ClaudeGroupView: View {
                             Text("· \(label)").typo(.caption).foregroundStyle(Theme.sub)
                         }
                     }
-                    ForEach(parts, id: \.id) { part in ClaudePartView(model: model, part: part) }
+                    StepChunksView(model: model, parts: parts, live: progress != nil)
                     if let progress { ProgressLineView(line: progress) }
                 }
                 .padding(.leading, 14)
@@ -245,12 +248,92 @@ struct ClaudePartView: View {
         case .agent(let key, let title, let running, let parts): AgentCardView(model: model, key: key, title: title, running: running, parts: parts)
         case .error(let text): Text(text).typo(.ui).foregroundStyle(Theme.dangerText)
         case .visual(_, let path, let kind): VisualCard(room: model, path: path, kind: kind)
-        case .notice(_, let text, let warn):
+        case .notice(let key, let text, let warn):
             HStack(spacing: 6) {
-                Image(systemName: warn ? "exclamationmark.triangle" : "arrow.triangle.branch").font(.system(size: 12, weight: .semibold))
+                // 백그라운드 작업 끝남(bg:)은 시계, 레포 공지는 가지, 경고는 삼각형
+                Image(systemName: warn ? "exclamationmark.triangle" : key.hasPrefix("bg:") ? "clock.arrow.circlepath" : "arrow.triangle.branch").font(.system(size: 12, weight: .semibold))
                 Text(text).lineLimit(2).truncationMode(.middle).help(text)
             }
             .typo(.caption).foregroundStyle(warn ? Theme.warnText : Theme.sub)
+        }
+    }
+}
+
+/// 답 조각들. 도구·생각 줄이 2개 이상 이어지면 접히는 묶음으로(B6)
+struct StepChunksView: View {
+    let model: RoomModel
+    let parts: [ClaudePart]
+    /// 답이 아직 진행 중(마지막 묶음은 펼쳐 두고 움직이는 점을 보인다)
+    let live: Bool
+
+    var body: some View {
+        let shown = parts.filter { if case .tool(_, _, let name, _) = $0 { !ToolText.isHidden(name) } else { true } }
+        let chunks = StepGroups.chunks(shown.map(Self.isStep))
+        ForEach(Array(chunks.enumerated()), id: \.offset) { i, c in
+            switch c {
+            case .single(let k): ClaudePartView(model: model, part: shown[k])
+            case .steps(let r):
+                StepGroupView(model: model, parts: Array(shown[r]), live: live && i == chunks.count - 1)
+                    .id(shown[r.lowerBound].id)
+            }
+        }
+    }
+
+    private static func isStep(_ p: ClaudePart) -> Bool {
+        switch p {
+        case .tool, .thinking: true
+        default: false
+        }
+    }
+}
+
+/// 접히는 작업 묶음: 진행 중이면 점 + 지금 단계 + 작업 수(펼침), 끝났으면 "작업 n개"(접힘)
+struct StepGroupView: View {
+    let model: RoomModel
+    let parts: [ClaudePart]
+    let live: Bool
+    /// nil 이면 진행 중일 때만 펼친다. 누르면 그 뒤로는 사용자가 고른 대로
+    @Local private var open: Bool?
+
+    var body: some View {
+        let isOpen = open ?? live
+        VStack(alignment: .leading, spacing: 6) {
+            Button { open = !isOpen } label: {
+                HStack(spacing: 6) {
+                    if live { WorkingDots() }
+                    Text(live ? "\(Self.current(parts)) · \(parts.count)개" : StepGroups.doneTitle(parts.count))
+                        .lineLimit(1).truncationMode(.tail)
+                    Image(systemName: isOpen ? "chevron.up" : "chevron.down").font(.system(size: 9, weight: .semibold))
+                }
+                .typo(.caption).foregroundStyle(Theme.sub)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            if isOpen {
+                VStack(alignment: .leading, spacing: 8) {
+                    ForEach(parts, id: \.id) { part in ClaudePartView(model: model, part: part) }
+                }
+                .padding(.leading, 12)
+                .overlay(alignment: .leading) { Rectangle().fill(Theme.line).frame(width: 2) }
+            }
+        }
+    }
+
+    /// 마지막 도구 줄의 이름(예: "명령 실행"), 없으면 "생각하는 중"
+    private static func current(_ parts: [ClaudePart]) -> String {
+        for p in parts.reversed() { if case .tool(_, _, let name, let input) = p { return "\(ToolText.summary(name: name, input: input).label) 중" } }
+        return "생각하는 중"
+    }
+}
+
+/// 움직이는 점 세 개(작업 중 표시)
+struct WorkingDots: View {
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 0.4)) { ctx in
+            let on = Int(ctx.date.timeIntervalSinceReferenceDate / 0.4) % 3
+            HStack(spacing: 2) {
+                ForEach(0..<3, id: \.self) { i in Circle().fill(Theme.accent).frame(width: 4, height: 4).opacity(i == on ? 1 : 0.35) }
+            }
         }
     }
 }

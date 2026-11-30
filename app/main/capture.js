@@ -289,12 +289,19 @@ export async function startCapture(outDir) {
       await event(requestId, tool('r2', 'Bash', { command: 'grep -rn "timeout" src/payment --include=*.js | head -50' }));
       // 백그라운드 작업 칸: 돌고 있는 셸 1개 + 끝난 서브에이전트·셸 2개
       const bg = (ev) => event(requestId, { type: 'system', ...ev });
+      // 상세 시트의 전체 설명(명령 원문)은 같은 tool_use_id 의 도구 입력에서 읽는다
+      await event(requestId, tool('x1', 'Bash', { command: 'npm test -- --runInBand src/payment', run_in_background: true }));
       await bg({ subtype: 'task_started', task_id: 'bg-test', tool_use_id: 'x1', description: '결제 테스트 전체 실행', task_type: 'local_bash', is_backgrounded: true });
       await bg({ subtype: 'task_started', task_id: 'bg-agent', tool_use_id: 'x2', description: '재시도 코드 위치 찾기', task_type: 'local_agent', is_backgrounded: true });
       await bg({ subtype: 'task_started', task_id: 'bg-tail', tool_use_id: 'x3', description: 'tail -f logs/payment.log', task_type: 'local_bash', is_backgrounded: true });
       await bg({ subtype: 'task_notification', task_id: 'bg-agent', tool_use_id: 'x2', status: 'completed' });
       await bg({ subtype: 'task_updated', task_id: 'bg-tail', patch: { status: 'completed', end_time: Date.now() } });
-      await bg({ subtype: 'background_tasks_changed', tasks: [{ task_id: 'bg-test', task_type: 'local_bash', description: '결제 테스트 전체 실행' }] });
+      // 답이 끝난 뒤 끝나 새 답 블록을 만드는 셸(아래에서 끝낸다)
+      await bg({ subtype: 'task_started', task_id: 'bg-build', tool_use_id: 'x4', description: '결제 모듈 빌드', task_type: 'local_bash', is_backgrounded: true });
+      await bg({ subtype: 'background_tasks_changed', tasks: [
+        { task_id: 'bg-test', task_type: 'local_bash', description: '결제 테스트 전체 실행', tool_use_id: 'x1' },
+        { task_id: 'bg-build', task_type: 'local_bash', description: '결제 모듈 빌드', tool_use_id: 'x4' },
+      ] });
       hb = setInterval(() => b.request(MSG.RUN_HEARTBEAT, { requestId }).catch(() => {}), 5000);
       await b.request(MSG.RUN_APPROVAL, { requestId, state: 'pending', toolName: 'Bash' });
     });
@@ -312,6 +319,14 @@ export async function startCapture(outDir) {
     await handlers.cancelRequest({ requestId: queued.id });
     // 실행 중 요청 뒤에 대기 중인 내 요청(지금 보내기 버튼)
     await handlers.sendMessage({ roomId, text: '@claude 표 말고 목록으로 정리해줘' });
+    await sleep(300);
+    // 첫 답은 끝났고 백그라운드 셸만 도는 상태: 상태 줄이 "답 끝남 · 백그라운드 n개". 그 뒤 셸 하나가 끝나면 새 답 블록이 이어진다
+    // (queued 요청을 만든 뒤에 보낸다 — 답이 끝난 요청이 있으면 새 Claude 요청은 바로 들어가 버린다)
+    await event(runningId, { type: 'rooms_answer_done' });
+    await event(runningId, text('결제 테스트와 빌드를 백그라운드로 돌려 뒀어요. 끝나면 이어서 알려 드릴게요.'));
+    await event(runningId, { type: 'system', subtype: 'task_notification', task_id: 'bg-build', tool_use_id: 'x4', status: 'completed', description: '결제 모듈 빌드', summary: 'BUILD SUCCESS' });
+    await event(runningId, { type: 'system', subtype: 'background_tasks_changed', tasks: [{ task_id: 'bg-test', task_type: 'local_bash', description: '결제 테스트 전체 실행', tool_use_id: 'x1' }] });
+    await event(runningId, text('빌드는 끝났고 오류 없이 통과했어요. 테스트는 아직 돌고 있어요.'));
     await sleep(300);
 
     // 사이드바 배치: 고정 1개, 카테고리 2개(하나는 접힘), 분류 안 됨 1개

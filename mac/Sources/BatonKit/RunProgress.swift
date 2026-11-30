@@ -11,9 +11,13 @@ public struct RunEvent: Equatable, Sendable {
         /// system/task_notification(서브에이전트 끝남)
         case taskDone(toolUseId: String)
         /// system/task_started: Claude 가 백그라운드로 돌린 셸·서브에이전트 시작(id 는 task_id)
-        case bgStart(id: String, name: String, agent: Bool)
-        /// task_updated(끝난 상태)·task_notification: 그 작업이 끝났다
-        case bgEnd(id: String)
+        case bgStart(id: String, name: String, agent: Bool, type: String = "", detail: String = "", toolUseId: String? = nil)
+        /// task_updated(끝난 상태)·task_notification: 그 작업이 끝났다(status 는 끝난 모습, summary 는 알림의 요약)
+        case bgEnd(id: String, status: BackgroundTask.Status = .completed, summary: String? = nil)
+        /// 러너가 낸 rooms_answer_done: 이번 답은 끝났다(백그라운드는 남아 있을 수 있다)
+        case answerDone
+        /// 주 에이전트가 띄운(owned_by_subagent 가 아닌) 작업의 task_notification. 화면이 답을 나누는 데 쓴다
+        case mainTaskDone(id: String, name: String, status: BackgroundTask.Status)
         /// background_tasks_changed: 지금 돌고 있는 작업 전체(id·이름·서브에이전트 여부)
         case bgList([BackgroundTask.Item])
     }
@@ -55,25 +59,35 @@ public struct RunEvent: Equatable, Sendable {
                 let text = body?.string ?? body?.array?.first?["text"]?.string ?? ""
                 return make(i, .toolResult(toolUseId: uid, asyncLaunch: text.hasPrefix("Async agent launched")))
             }
+        case "rooms_answer_done":
+            return [make(0, .answerDone)]
         case "system":
             let id = ev["task_id"]?.string ?? ""
             switch ev["subtype"]?.string {
             case "task_notification":
                 var out: [RunEvent] = []
+                let status = BackgroundTask.Status.ended(ev["status"]?.string)
+                let name = ev["description"]?.string ?? ""
                 if let uid = ev["tool_use_id"]?.string { out.append(make(0, .taskDone(toolUseId: uid))) }
-                if !id.isEmpty { out.append(make(1, .bgEnd(id: id))) }
+                if !id.isEmpty { out.append(make(1, .bgEnd(id: id, status: status, summary: ev["summary"]?.string))) }
+                if !id.isEmpty, ev["owned_by_subagent"]?.bool != true { out.append(make(2, .mainTaskDone(id: id, name: name, status: status))) }
                 return out
             case "task_started":
                 // 서브에이전트가 앞에서 기다리며 쓰는 셸(is_backgrounded false·owned_by_subagent)은 작업 칸에 올리지 않는다
                 guard !id.isEmpty, ev["is_backgrounded"]?.bool != false, ev["owned_by_subagent"]?.bool != true else { return [] }
-                return [make(0, .bgStart(id: id, name: ev["description"]?.string ?? "", agent: ev["task_type"]?.string == "local_agent"))]
+                let type = ev["task_type"]?.string ?? ""
+                let desc = ev["description"]?.string ?? ""
+                return [make(0, .bgStart(id: id, name: desc, agent: type == "local_agent", type: type, detail: desc, toolUseId: ev["tool_use_id"]?.string))]
             case "task_updated":
                 guard !id.isEmpty, let st = ev["patch"]?["status"]?.string, st != "running", st != "pending" else { return [] }
-                return [make(0, .bgEnd(id: id))]
+                return [make(0, .bgEnd(id: id, status: .ended(st)))]
             case "background_tasks_changed":
                 let items = (ev["tasks"]?.array ?? []).compactMap { t -> BackgroundTask.Item? in
                     guard let tid = t["task_id"]?.string else { return nil }
-                    return BackgroundTask.Item(id: tid, name: t["description"]?.string ?? "", agent: t["task_type"]?.string == "local_agent")
+                    let type = t["task_type"]?.string ?? ""
+                    let desc = t["description"]?.string ?? ""
+                    return BackgroundTask.Item(id: tid, name: desc, agent: type == "local_agent", type: type, detail: desc,
+                                               toolUseId: t["tool_use_id"]?.string, ambient: t["ambient"]?.bool == true)
                 }
                 return [make(0, .bgList(items))]
             default:

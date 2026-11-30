@@ -51,6 +51,8 @@ public enum Format {
         "CLAUDE_NOT_FOUND": "이 컴퓨터에서 claude를 찾지 못했어요",
         "CLAUDE_LOGIN_FAILED": "Claude 로그인에 실패했어요",
         "NOT_CANCELLABLE": "이미 끝났거나 중단할 수 없는 요청이에요",
+        "NOT_RUNNING": "이 작업은 지금 실행 중이 아니에요",
+        "TIMEOUT": "응답이 없어요. 잠시 뒤 다시 해 주세요",
         "UPDATE_BUSY": "Claude가 실행 중이에요. 끝난 뒤 다시 눌러 주세요",
         "UPDATE_LOCAL_CHANGES": "앱 소스 폴더에 커밋 안 된 변경이 있어 멈췄어요",
         "UPDATE_NOT_GIT": "앱 소스 폴더가 git 클론이 아니라 업데이트할 수 없어요",
