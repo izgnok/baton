@@ -37,6 +37,7 @@ export function createService({ emit, relaunch }) {
   const roomCache = new Map(); // roomId → 방 상태
   const pending = new Map(); // 승인 id → {resolve, requestId}
   const runs = new Map(); // requestId → AbortController
+  const injectors = new Map(); // requestId → 실행 중인 claude 에 글을 넣는 함수(실행이 끝나면 지운다)
   const runningRooms = new Map(); // roomId → 이 PC 에서 실행 중인 요청 수
 
   const toRenderer = (channel, payload) => emit(channel, payload);
@@ -113,6 +114,7 @@ export function createService({ emit, relaunch }) {
           try { applyDisabledMcp(roomId); } catch (e) { if (disabledMcpOf(config, roomId).length) throw new Error('MCP_CONFIG_FAILED'); }
         },
         onClaudeOutdated: () => { updateClaude('outdated'); },
+        onInjectReady: (fn) => injectors.set(requestId, fn),
         onRateLimit: (ev) => {
           const usage = mergeUsage(config.usage, ev, Date.now());
           if (!usage) return;
@@ -124,6 +126,7 @@ export function createService({ emit, relaunch }) {
       });
     } finally {
       runs.delete(requestId);
+      injectors.delete(requestId);
       const n = (runningRooms.get(roomId) ?? 1) - 1;
       if (n > 0) runningRooms.set(roomId, n); else runningRooms.delete(roomId);
       if (!n) {
@@ -132,6 +135,13 @@ export function createService({ emit, relaunch }) {
         afterRun.delete(roomId);
       }
     }
+  }
+
+  // 서버가 대기 요청을 실행 중인 Claude 에 넣으라고 했다. 실행이 없거나 이미 닫혔으면 ok:false
+  function handleInject({ requestId, injectId, text }) {
+    let ok = false;
+    try { ok = injectors.get(Number(requestId))?.(String(text)) === true; } catch { /* 못 넣었다고 알린다 */ }
+    client?.request(MSG.RUN_INJECTED, { requestId, injectId, ok }).catch(() => {});
   }
 
   function connectClient() {
@@ -164,6 +174,7 @@ export function createService({ emit, relaunch }) {
       } else if (m.type === MSG.CODE_CHANGED) onCodeChanged(m);
       if (m.type === MSG.RUN_START) return void handleRunStart(m.runStart);
       if (m.type === MSG.RUN_CANCEL) return void runs.get(Number(m.requestId))?.abort();
+      if (m.type === MSG.RUN_INJECT) return void handleInject(m);
       toRenderer('rooms:event', m);
     });
   }
@@ -634,6 +645,7 @@ export function createService({ emit, relaunch }) {
     sendMessage: (a) => req(MSG.CHAT_SEND, a),
     retry: (a) => req(MSG.REQUEST_RETRY, a),
     cancelRequest: (a) => req(MSG.REQUEST_CANCEL, a),
+    injectRequest: (a) => req(MSG.REQUEST_INJECT, a),
     checkRepos,
     listReadDirs: ({ roomId }) => config.rooms[roomId]?.readDirs ?? [],
     addReadDir: ({ roomId, path: p }) => {
@@ -732,7 +744,7 @@ export function createService({ emit, relaunch }) {
     }
   }
 
-  const stop = () => { for (const ac of runs.values()) ac.abort(); };
+  const stop = () => { for (const ac of runs.values()) ac.abort(); sharedSync.close(); };
 
   // 창이 다시 앞으로 왔을 때(터미널에서 clone 하고 돌아왔을 때 등)
   const onFocus = () => { rescanIfMissing(); refreshUsage(); };

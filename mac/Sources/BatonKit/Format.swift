@@ -105,6 +105,7 @@ public enum Format {
 
     public static let statusText: [String: String] = [
         "queued": "대기 중", "running": "실행 중", "done": "완료", "failed": "실패", "held": "보류", "cancelled": "중단됨",
+        "injecting": "보내는 중", "injected": "실행 중에 보냄",
     ]
 
     private static func date(_ ms: Double) -> Date { Date(timeIntervalSince1970: ms / 1000) }

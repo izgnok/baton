@@ -426,6 +426,14 @@ final class RoomModel {
         Task { _ = try? await app.call("cancelRequest", .object(["roomId": .number(Double(roomId)), "requestId": .number(Double(requestId))])) }
     }
 
+    /// 대기 중인 내 요청을 실행 중인 Claude 에게 바로 보낸다(결과는 요청 상태 알림으로 온다)
+    func inject(_ requestId: Int) {
+        Task { _ = try? await app.call("injectRequest", .object(["roomId": .number(Double(roomId)), "requestId": .number(Double(requestId))])) }
+    }
+
+    /// 이 방에 실행 중인 Claude 요청이 있는지
+    var hasRunningRequest: Bool { messages.contains { $0.kind == "claude_request" && $0.status == "running" } }
+
     func retry(_ requestId: Int) {
         Task { _ = try? await app.call("retry", .object(["roomId": .number(Double(roomId)), "requestId": .number(Double(requestId))])) }
     }

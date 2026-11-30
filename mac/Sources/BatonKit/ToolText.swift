@@ -7,7 +7,7 @@ public enum ToolText {
         "Bash": "명령 실행", "Grep": "내용 찾기", "Glob": "파일 찾기",
         "WebFetch": "웹 페이지 읽기", "WebSearch": "웹 검색", "NotebookEdit": "노트북 고치기",
         "Task": "하위 작업", "Agent": "하위 작업", "TodoWrite": "할 일 정리",
-        "ToolSearch": "도구 찾기", "AskUserQuestion": "선택 창",
+        "ToolSearch": "도구 찾기", "AskUserQuestion": "선택 창", "SendMessage": "에이전트에 메시지 전송됨",
         // Baton 방 도구(approveMcp.js)
         "mcp__rooms__room_repos": "방 레포 보기", "mcp__rooms__local_repos": "내 맥 레포 찾기",
         "mcp__rooms__room_set_repo": "레포 정하기", "mcp__rooms__room_remove_repo": "레포 빼기",
@@ -68,8 +68,15 @@ public enum ToolText {
         case "mcp__rooms__git_read":
             detail = ([shortPath(text("repo")).split(separator: "/").last.map(String.init) ?? ""] + (input?["args"]?.array?.compactMap(\.string) ?? [])).filter { !$0.isEmpty }.joined(separator: " ")
         case "AskUserQuestion": detail = input?["questions"]?.array?.first?["question"]?.string ?? ""
+        case "SendMessage": detail = text("to")
         default: detail = ""
         }
         return (label(name), detail.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }.joined(separator: " "))
+    }
+
+    /// 펼쳤을 때 입력 JSON 대신 보여 줄 본문(SendMessage 의 보낸 글). 없으면 nil
+    public static func body(name: String?, input: JSON?) -> String? {
+        guard name == "SendMessage", let m = input?["message"]?.string, !m.isEmpty else { return nil }
+        return m
     }
 }

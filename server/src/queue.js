@@ -2,6 +2,7 @@ import { MSG, parseClaudeMention } from '@baton/shared/protocol.js';
 import { isMember } from './rooms.js';
 
 const HEARTBEAT_TIMEOUT_MS = 30000;
+const INJECT_TIMEOUT_MS = 15000;
 
 const SELECT_MSG = `SELECT m.*, u.name AS user_name FROM messages m
   LEFT JOIN users u ON u.id = m.user_id`;
@@ -18,10 +19,15 @@ const toMessage = (m) => ({
  * @param {{now?: () => number, isOnline: (userId: number) => boolean,
  *   dispatch: (userId: number, runStart: object) => void,
  *   dispatchCancel?: (userId: number, requestId: number) => void,
+ *   dispatchInject?: (userId: number, inject: {requestId: number, injectId: number, text: string}) => void,
+ *   injectTimeoutMs?: number,
  *   broadcast: (roomId: number, payload: object) => void}} deps
  */
-export function createQueue(db, { now = Date.now, isOnline, dispatch, dispatchCancel = () => {}, broadcast }) {
+export function createQueue(db, {
+  now = Date.now, isOnline, dispatch, dispatchCancel = () => {}, dispatchInject = () => {}, injectTimeoutMs = INJECT_TIMEOUT_MS, broadcast,
+}) {
   const beats = new Map(); // requestId → 마지막 신호 시각
+  const injectTimers = new Map(); // 끼워 넣는 중인 요청 id → 답이 안 올 때 되돌리는 타이머
 
   const getMessage = (id) => {
     const m = db.prepare(`${SELECT_MSG} WHERE m.id = ?`).get(id);
@@ -87,8 +93,21 @@ export function createQueue(db, { now = Date.now, isOnline, dispatch, dispatchCa
     return r;
   }
 
+  // 끼워 넣는 중이던 요청을 대기로 되돌린다(queued_at 은 그대로라 순서가 유지된다). roomId 가 없으면 모든 방
+  function revertInjecting(roomId) {
+    const rows = roomId === undefined
+      ? db.prepare("SELECT id FROM messages WHERE kind = 'claude_request' AND status = 'injecting'").all()
+      : db.prepare("SELECT id FROM messages WHERE room_id = ? AND kind = 'claude_request' AND status = 'injecting'").all(roomId);
+    for (const r of rows) {
+      clearTimeout(injectTimers.get(r.id));
+      injectTimers.delete(r.id);
+      setStatus(r.id, 'queued');
+    }
+  }
+
   function failAndPump(req, reason) {
     setStatus(req.id, 'failed', reason);
+    revertInjecting(req.room_id);
     pump(req.room_id);
   }
 
@@ -193,6 +212,7 @@ export function createQueue(db, { now = Date.now, isOnline, dispatch, dispatchCa
       }
       beats.delete(requestId);
       announce(requestId, MSG.MESSAGE_UPDATE);
+      revertInjecting(room.id); // 끝난 뒤에 도착한 끼워 넣기는 다음 요청으로 실행된다
       pump(room.id);
       return { newVersion };
     },
@@ -225,6 +245,40 @@ export function createQueue(db, { now = Date.now, isOnline, dispatch, dispatchCa
       const wasRunning = req.status === 'running';
       setStatus(requestId, 'cancelled'); // 실행 중이던 요청의 늦은 finish·event 는 NOT_RUNNING 으로 거부된다
       if (wasRunning) dispatchCancel(req.user_id, requestId);
+      revertInjecting(req.room_id);
+      pump(req.room_id);
+    },
+
+    /** 대기 중인 내 요청을 실행 중인 Claude 의 입력으로 바로 보낸다. 결과는 injected 로 돌아온다 */
+    inject(userId, requestId) {
+      const req = db.prepare("SELECT * FROM messages WHERE id = ? AND kind = 'claude_request'").get(requestId);
+      if (!req) throw new Error('NOT_FOUND');
+      if (req.user_id !== userId || !isMember(db, userId, req.room_id)) throw new Error('FORBIDDEN');
+      if (req.status !== 'queued' || req.body.trimStart().startsWith('/')) throw new Error('NOT_INJECTABLE'); // 스킬 실행은 끼워 넣지 않는다
+      const running = db.prepare(
+        "SELECT * FROM messages WHERE room_id = ? AND kind = 'claude_request' AND status = 'running' LIMIT 1",
+      ).get(req.room_id);
+      if (!running) throw new Error('NO_RUNNING');
+      const { name } = db.prepare('SELECT name FROM users WHERE id = ?').get(userId);
+      setStatus(requestId, 'injecting'); // pump 가 다음 실행으로 집지 않게
+      const timer = setTimeout(() => {
+        injectTimers.delete(requestId);
+        const cur = db.prepare('SELECT status FROM messages WHERE id = ?').get(requestId);
+        if (cur?.status === 'injecting') setStatus(requestId, 'queued');
+      }, injectTimeoutMs);
+      timer.unref?.();
+      injectTimers.set(requestId, timer);
+      dispatchInject(running.user_id, { requestId: running.id, injectId: requestId, text: `[추가 - ${name}]\n${req.body}` });
+    },
+
+    /** 맥이 끼워 넣기 결과를 알렸다: 넣었으면 injected, 못 넣었으면 대기로 되돌린다 */
+    injected(requestId, injectId, ok) {
+      const req = db.prepare("SELECT * FROM messages WHERE id = ? AND kind = 'claude_request' AND status = 'injecting'").get(injectId);
+      const running = db.prepare("SELECT room_id FROM messages WHERE id = ? AND kind = 'claude_request'").get(requestId);
+      if (!req || req.room_id !== running?.room_id) return;
+      clearTimeout(injectTimers.get(injectId));
+      injectTimers.delete(injectId);
+      setStatus(injectId, ok === true ? 'injected' : 'queued');
       pump(req.room_id);
     },
 
@@ -240,6 +294,7 @@ export function createQueue(db, { now = Date.now, isOnline, dispatch, dispatchCa
         `UPDATE messages SET status = 'failed', error = 'SERVER_RESTART'
          WHERE kind = 'claude_request' AND status = 'running'`,
       ).run();
+      db.prepare("UPDATE messages SET status = 'queued' WHERE kind = 'claude_request' AND status = 'injecting'").run();
       beats.clear();
     },
 

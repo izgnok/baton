@@ -146,7 +146,7 @@ extension View {
     }
 }
 
-/// 요청 상태 줄: 상태 칩 · 실패 사유 · [중단] · [다시 보내기] · 승인 대기
+/// 요청 상태 줄: 상태 칩 · 실패 사유 · [지금 보내기] · [중단] · [다시 보내기] · 승인 대기
 struct RequestMeta: View {
     let model: RoomModel
     let m: ChatMessage
@@ -159,8 +159,11 @@ struct RequestMeta: View {
                 let text = Format.failText(err)
                 Text(text).typo(.ui).foregroundStyle(Theme.dangerText).lineLimit(1).truncationMode(.tail).help(text)
             }
+            if m.status == "queued", mine, !m.body.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("/"), model.hasRunningRequest {
+                Button("지금 보내기") { model.inject(m.id) }.buttonStyle(.baton(.soft, .small)).help("실행 중인 Claude 가 다음 단계에서 읽고 같은 답에 반영해요")
+            }
             if ["queued", "running", "held"].contains(m.status), mine || model.isOwner {
-                Button("중단") { model.cancel(m.id) }.buttonStyle(.baton(.danger, .small))
+                Button("중단") { model.cancel(m.id) }.buttonStyle(.baton(.danger, .small)).help(m.status == "queued" ? "대기 취소" : "")
             }
             if ["failed", "held", "cancelled"].contains(m.status), mine {
                 Button("다시 보내기") { model.retry(m.id) }.buttonStyle(.baton(.soft, .small))
@@ -376,10 +379,20 @@ struct ToolLineView: View {
             .help(s.detail.isEmpty ? s.label : "\(s.label) · \(s.detail)")
             // 누르면 펼치는 버튼이라 끌어서 고를 수 없다 → 오른쪽 클릭으로 경로·명령을 복사한다
             .contextMenu {
-                Button(s.detail.isEmpty ? "복사" : "\(s.label) 내용 복사") { copy(s.detail.isEmpty ? s.label : s.detail) }
+                if let body = ToolText.body(name: name, input: input) {
+                    Button("보낸 글 복사") { copy(body) }
+                } else {
+                    Button(s.detail.isEmpty ? "복사" : "\(s.label) 내용 복사") { copy(s.detail.isEmpty ? s.label : s.detail) }
+                }
                 Button("입력 전체 복사") { copy(Self.pretty(input)) }
             }
-            if open {
+            if open, let body = ToolText.body(name: name, input: input) {
+                // 에이전트에 보낸 글은 JSON 대신 글 그대로
+                Text(body).typo(.ui).foregroundStyle(Theme.text).lineSpacing(4)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .textSelection(.enabled)
+                    .padding(.horizontal, 12).padding(.bottom, 12)
+            } else if open {
                 ScrollView {
                     Text(Self.pretty(input))
                         .font(.system(size: 12, design: .monospaced)).foregroundStyle(Theme.sub)

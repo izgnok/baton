@@ -1,23 +1,29 @@
 import { spawn } from 'node:child_process';
 import readline from 'node:readline';
+import { randomUUID } from 'node:crypto';
 
 const API_KEY_VARS = ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN'];
 const LIMIT = /usage limit|hit your limit|limit reached/i;
 
 /**
- * claude -p 를 실행하고 stream-json 이벤트를 onEvent 로 넘긴다
+ * claude -p 를 실행하고 stream-json 이벤트를 onEvent 로 넘긴다.
+ * 보통은 stream-json 입력으로 첫 프롬프트를 쓰고 stdin 을 열어 둔다 — onInject 로 받은 함수로 실행 중에 글을 더 넣을 수 있다.
+ * 넣은 글이 모두 되돌아온(isReplay) 뒤의 result 에서 stdin 을 닫는다. 본문이 / 로 시작하면(스킬·명령) 예전처럼 텍스트로 넣고 끼워 넣기는 없다
  * @param {{cwd: string, prompt: string, sessionId?: string, fork?: boolean, addDirs?: string[], systemPrompt?: string,
  *   mcpConfigPath?: string, permissionMode?: string, model?: string, effort?: string, env?: Record<string, string>, allowedTools?: string[],
  *   onEvent?: (e: object) => void,
+ *   onInject?: (inject: (text: string, uuid?: string) => boolean) => void,
  *   claudeBin?: string, signal?: AbortSignal}} opts
  * @returns {Promise<{sessionId: string|null, result: string, permissionDenials: unknown[]}>}
  */
 export function runClaude({
   cwd, prompt, sessionId, fork = false, addDirs = [], systemPrompt, mcpConfigPath, permissionMode, model, effort, env = {}, allowedTools = [],
-  onEvent = () => {}, claudeBin = process.env.CLAUDE_BIN || 'claude', signal,
+  onEvent = () => {}, onInject, claudeBin = process.env.CLAUDE_BIN || 'claude', signal,
 }) {
   // --forward-subagent-text: 서브에이전트의 글·도구 사용을 parent_tool_use_id 와 함께 받는다
-  const args = ['-p', '--output-format', 'stream-json', '--verbose', '--forward-subagent-text'];
+  const streamInput = !prompt.trimStart().startsWith('/');
+  const args = ['-p', ...(streamInput ? ['--input-format', 'stream-json'] : []), '--output-format', 'stream-json', '--verbose',
+    ...(streamInput ? ['--replay-user-messages'] : []), '--forward-subagent-text'];
   if (sessionId) args.push('--resume', sessionId);
   if (sessionId && fork) args.push('--fork-session'); // 이어 받되 새 세션으로 갈라진다
   for (const d of addDirs) args.push('--add-dir', d);
@@ -43,14 +49,30 @@ export function runClaude({
       return err;
     };
 
-    // 프롬프트는 stdin 으로 쓰고 바로 닫는다
+    // 텍스트 입력은 프롬프트를 쓰고 바로 닫는다. stream-json 입력은 result 뒤에 닫는다
     // API 키가 있으면 구독 대신 API 요금이 나가므로 빼고 실행한다
     const childEnv = { ...process.env, ...env };
     for (const k of API_KEY_VARS) delete childEnv[k];
     const child = spawn(claudeBin, args, { cwd, env: childEnv, signal });
     child.on('error', (e) => done(reject, failWith(e.name === 'AbortError' ? 'CLAUDE_KILLED' : 'CLAUDE_NOT_FOUND')));
     child.stdin.on('error', () => {});
-    child.stdin.end(prompt);
+    const sent = new Set(); // stdin 에 쓴 메시지 uuid
+    const replayed = new Set(); // 그중 claude 가 읽었다고 되돌려 준 것
+    let stdinClosed = false;
+    const writeUser = (text, uuid = randomUUID()) => {
+      sent.add(uuid);
+      child.stdin.write(`${JSON.stringify({ type: 'user', uuid, message: { role: 'user', content: text } })}\n`);
+    };
+    if (streamInput) {
+      writeUser(prompt);
+      onInject?.((text, uuid) => {
+        if (stdinClosed || !child.stdin.writable) return false;
+        writeUser(text, uuid);
+        return true;
+      });
+    } else {
+      child.stdin.end(prompt);
+    }
     child.stderr.on('data', (d) => { stderr = (stderr + d).slice(-2000); });
 
     readline.createInterface({ input: child.stdout }).on('line', (line) => {
@@ -58,7 +80,15 @@ export function runClaude({
       try { ev = JSON.parse(line); } catch { return; }
       if (!ev || typeof ev !== 'object') return;
       if (!seenSession && ev.session_id) seenSession = ev.session_id;
-      if (ev.type === 'result') resultLine = ev;
+      if (ev.type === 'user' && ev.isReplay) { replayed.add(ev.uuid); return; } // 화면에 필요 없다
+      if (ev.type === 'result') {
+        resultLine = ev;
+        // 쓴 글을 모두 읽은 뒤의 result 만 끝이다. 아직 못 읽은 글이 있으면 열어 두고 다음 result 에서 다시 본다
+        if (streamInput && !stdinClosed && [...sent].every((u) => replayed.has(u))) {
+          stdinClosed = true;
+          child.stdin.end();
+        }
+      }
       try { onEvent(ev); } catch (e) { console.error('onEvent 실패', e); } // 전달 실패가 실행을 멈추지 않게
     });
 

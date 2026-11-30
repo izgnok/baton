@@ -14,12 +14,14 @@ function setup(n = 3) {
   }
   const room = createRoom(db, users[0], { name: '방' });
   for (const u of users.slice(1)) joinRoom(db, u, { inviteCode: room.inviteCode });
-  const env = { t: 1000, online: new Set(users), dispatches: [], cancels: [], broadcasts: [] };
+  const env = { t: 1000, online: new Set(users), dispatches: [], cancels: [], injects: [], broadcasts: [] };
   const q = createQueue(db, {
     now: () => env.t,
     isOnline: (u) => env.online.has(u),
     dispatch: (userId, runStart) => env.dispatches.push({ userId, runStart }),
     dispatchCancel: (userId, requestId) => env.cancels.push({ userId, requestId }),
+    dispatchInject: (userId, inject) => env.injects.push({ userId, ...inject }),
+    injectTimeoutMs: 20,
     broadcast: (roomId, payload) => env.broadcasts.push({ roomId, payload }),
   });
   const status = (id) => {
@@ -330,4 +332,83 @@ test('cancel: 끝난 요청은 NOT_CANCELLABLE, cancelled 는 retry 로 다시 �
   assert.throws(() => q.cancel(a, r2.id), { message: 'NOT_CANCELLABLE' });
   q.retry(a, r2.id);
   assert.deepEqual(status(r2.id), ['running', null]);
+});
+
+test('inject: 대기 요청이 injecting 이 되고 실행 중 요청자에게 [추가 - 이름] 글이 간다', () => {
+  const { users: [a, b], room, env, q, status } = setup();
+  const r1 = q.postMessage(a, room.id, '@claude 하나');
+  const r2 = q.postMessage(b, room.id, '@claude 둘\n줄바꿈');
+  q.inject(b, r2.id);
+  assert.deepEqual(status(r2.id), ['injecting', null]);
+  assert.deepEqual(env.injects, [{ userId: a, requestId: r1.id, injectId: r2.id, text: '[추가 - u1]\n둘\n줄바꿈' }]);
+  assert.ok(env.broadcasts.some((x) => x.payload.type === MSG.MESSAGE_UPDATE && x.payload.message.id === r2.id && x.payload.message.status === 'injecting'));
+  // pump 는 injecting 을 집지 않는다
+  q.finish(r1.id, { transcriptVersion: 0 });
+  assert.deepEqual(status(r2.id), ['running', null]); // finish 가 queued 로 되돌린 뒤 다음 요청으로 실행
+});
+
+test('inject: 결과 ok 면 injected(다음 요청으로 실행되지 않음), 아니면 queued 로 순서 그대로 복귀', () => {
+  const { users: [a, b], room, env, q, status } = setup();
+  const r1 = q.postMessage(a, room.id, '@claude 하나');
+  const r2 = q.postMessage(b, room.id, '@claude 둘');
+  const r3 = q.postMessage(b, room.id, '@claude 셋');
+  q.inject(b, r3.id);
+  q.injected(r1.id, r3.id, true);
+  assert.deepEqual(status(r3.id), ['injected', null]);
+  q.inject(b, r2.id);
+  q.injected(r1.id, r2.id, false); // 늦음: 이미 stdin 이 닫힘
+  assert.deepEqual(status(r2.id), ['queued', null]);
+  q.injected(r1.id, r2.id, true); // injecting 이 아니면 무시
+  assert.deepEqual(status(r2.id), ['queued', null]);
+  q.finish(r1.id, { transcriptVersion: 0 });
+  assert.equal(env.dispatches[1].runStart.requestId, r2.id); // injected 인 r3 은 건너뛴다
+  q.finish(r2.id, { transcriptVersion: 1 });
+  assert.equal(env.dispatches.length, 2);
+  assert.deepEqual(status(r3.id), ['injected', null]);
+});
+
+test('inject: 본인·대기 상태·스킬 아님·실행 중 요청 있음만', () => {
+  const { db, users: [a, b], room, q } = setup();
+  const r1 = q.postMessage(a, room.id, '@claude 하나');
+  const r2 = q.postMessage(b, room.id, '@claude 둘');
+  const slash = q.postMessage(b, room.id, '/compact');
+  assert.throws(() => q.inject(a, r2.id), { message: 'FORBIDDEN' }); // 남의 요청
+  assert.throws(() => q.inject(b, slash.id), { message: 'NOT_INJECTABLE' });
+  assert.throws(() => q.inject(a, r1.id), { message: 'NOT_INJECTABLE' }); // running
+  assert.throws(() => q.inject(a, 9999), { message: 'NOT_FOUND' });
+  q.inject(b, r2.id);
+  assert.throws(() => q.inject(b, r2.id), { message: 'NOT_INJECTABLE' }); // 이미 injecting
+  db.prepare("UPDATE messages SET status = 'failed' WHERE id = ?").run(r1.id); // 실행 중 요청이 사라진 틈
+  db.prepare("UPDATE messages SET status = 'queued' WHERE id = ?").run(r2.id);
+  assert.throws(() => q.inject(b, r2.id), { message: 'NO_RUNNING' });
+});
+
+test('inject: 실행이 끝나거나 실패·중단되면 injecting 은 queued 로 돌아온다', () => {
+  for (const end of [
+    (q, r1) => q.finish(r1, { transcriptVersion: 0 }),
+    (q, r1) => q.fail(r1, 'BOOM'),
+    (q, r1, a) => q.cancel(a, r1),
+  ]) {
+    const { users: [a, b], room, env, q, status } = setup();
+    const r1 = q.postMessage(a, room.id, '@claude 하나');
+    const r2 = q.postMessage(b, room.id, '@claude 둘');
+    q.inject(b, r2.id);
+    end(q, r1.id, a);
+    assert.notEqual(status(r2.id)[0], 'injecting');
+    assert.equal(env.dispatches.at(-1).runStart.requestId, r2.id); // 되돌아온 뒤 다음 요청으로 실행
+  }
+});
+
+test('inject: 서버 재시작 정리는 injecting 을 queued 로, 15초(테스트 20ms) 안에 답이 없으면 queued 로', async () => {
+  const { db, users: [a, b], room, q, status } = setup();
+  const r1 = q.postMessage(a, room.id, '@claude 하나');
+  const r2 = q.postMessage(b, room.id, '@claude 둘');
+  q.inject(b, r2.id);
+  await new Promise((r) => setTimeout(r, 60));
+  assert.deepEqual(status(r2.id), ['queued', null]);
+  q.inject(b, r2.id);
+  q.recoverOnStart();
+  assert.deepEqual(status(r2.id), ['queued', null]);
+  assert.deepEqual(status(r1.id), ['failed', 'SERVER_RESTART']);
+  assert.ok(db);
 });

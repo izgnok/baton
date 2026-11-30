@@ -43,6 +43,7 @@ export function attachWs(server, { db, files }) {
       if (list?.length) sendWs(list[list.length - 1], { type: MSG.RUN_START, runStart });
     },
     dispatchCancel: (u, requestId) => sendUser(u, { type: MSG.RUN_CANCEL, requestId }),
+    dispatchInject: (u, inject) => sendUser(u, { type: MSG.RUN_INJECT, ...inject }),
     broadcast,
   });
 
@@ -177,6 +178,7 @@ export function attachWs(server, { db, files }) {
     [MSG.CHAT_SEND]: (u, m) => queue.postMessage(u, Number(m.roomId), m.text),
     [MSG.REQUEST_RETRY]: (u, m) => queue.retry(u, Number(m.requestId)),
     [MSG.REQUEST_CANCEL]: (u, m) => queue.cancel(u, Number(m.requestId)),
+    [MSG.REQUEST_INJECT]: (u, m) => queue.inject(u, Number(m.requestId)),
     [MSG.SHARED_PUT]: (u, m) => {
       const roomId = Number(m.roomId);
       if (!R.isMember(db, u, roomId)) throw new Error('FORBIDDEN');
@@ -203,6 +205,9 @@ export function attachWs(server, { db, files }) {
     },
     [MSG.RUN_HEARTBEAT]: (u, m) => {
       queue.heartbeat(ownRequest(u, m).requestId);
+    },
+    [MSG.RUN_INJECTED]: (u, m) => {
+      queue.injected(ownRequest(u, m).requestId, Number(m.injectId), m.ok === true);
     },
     [MSG.RUN_FAIL]: (u, m) => {
       queue.fail(ownRequest(u, m).requestId, String(m.reason ?? 'FAILED'));

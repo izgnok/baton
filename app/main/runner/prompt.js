@@ -22,6 +22,7 @@ const MAX_INDEX_REPOS = 100;
 export function buildSystemPrompt({ requesterName, memoryIndex, repos, readDirs = [], indexRepos = [] }) {
   const L = [
     '이 대화는 여러 사람이 각자 자기 PC 에서 이어 쓰는 채팅방이다. 사용자 메시지는 [요청 - 이름] 으로 시작하고, 이름이 요청한 사람이다. 요청마다 실행되는 PC 가 다를 수 있다.',
+    '작업 중에 [추가 - 이름] 메시지가 끼어들 수 있다. 같은 사람이 이어서 덧붙인 지시이니 하던 일에 반영한다.',
     '앞 대화에 나온 절대 경로(/Users/... 등)는 다른 사람 PC 의 경로일 수 있으니 쓰지 않는다. 경로는 지금 작업 폴더(방 폴더) 기준 상대 경로를 쓰고, 절대 경로가 필요하면 아래에 적힌 이 PC 의 경로만 쓴다.',
     `이번 실행 PC 는 ${requesterName} 님의 PC 다(이 PC 기준).`,
     '방 공유 폴더는 ./shared 다. 실행이 끝나면 이 폴더가 다른 사람 PC 와 맞춰진다.',

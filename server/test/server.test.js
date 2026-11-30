@@ -209,6 +209,44 @@ test('request.cancel: 실행 중 요청은 요청자 연결에 run.cancel, 다�
   await B.close();
 });
 
+test('request.inject: 실행 중 요청자에게 run.inject, run.injected 결과로 상태가 바뀐다', async () => {
+  const a = await signup('inj-a');
+  const b = await signup('inj-b');
+  const A = await login(a.token);
+  const B = await login(b.token);
+  const room = await A.ok(MSG.ROOM_CREATE, { name: '끼워넣기' });
+  await B.ok(MSG.ROOM_JOIN, { inviteCode: room.inviteCode });
+
+  const startA = A.next((m) => m.type === MSG.RUN_START);
+  const r1 = await A.ok(MSG.CHAT_SEND, { roomId: room.id, text: '@claude 하나' });
+  await timeout(startA);
+  const r2 = await B.ok(MSG.CHAT_SEND, { roomId: room.id, text: '@claude 둘' });
+  const r3 = await B.ok(MSG.CHAT_SEND, { roomId: room.id, text: '@claude 셋' });
+
+  assert.equal((await A.req(MSG.REQUEST_INJECT, { requestId: r2.id })).error, 'FORBIDDEN');
+  const injectP = A.next((m) => m.type === MSG.RUN_INJECT);
+  const upd = B.next((m) => m.type === MSG.MESSAGE_UPDATE && m.message.id === r2.id && m.message.status === 'injecting');
+  await B.ok(MSG.REQUEST_INJECT, { requestId: r2.id });
+  const inj = await timeout(injectP);
+  assert.deepEqual({ requestId: inj.requestId, injectId: inj.injectId, text: inj.text },
+    { requestId: r1.id, injectId: r2.id, text: '[추가 - inj-b]\n둘' });
+  await timeout(upd);
+
+  // 실행 중 요청자가 아닌 사람이 결과를 올리면 거부
+  assert.equal((await B.req(MSG.RUN_INJECTED, { requestId: r1.id, injectId: r2.id, ok: true })).error, 'FORBIDDEN');
+  const done = B.next((m) => m.type === MSG.MESSAGE_UPDATE && m.message.id === r2.id && m.message.status === 'injected');
+  await A.ok(MSG.RUN_INJECTED, { requestId: r1.id, injectId: r2.id, ok: true });
+  await timeout(done);
+
+  // 늦었다(ok:false)면 대기로 돌아온다
+  await B.ok(MSG.REQUEST_INJECT, { requestId: r3.id });
+  const back = B.next((m) => m.type === MSG.MESSAGE_UPDATE && m.message.id === r3.id && m.message.status === 'queued');
+  await A.ok(MSG.RUN_INJECTED, { requestId: r1.id, injectId: r3.id, ok: false });
+  await timeout(back);
+  await A.close();
+  await B.close();
+});
+
 test('member.status: 저장·방송·room.open 포함, 크기 제한, 비멤버 거부', async () => {
   const a = await signup('ms-a');
   const b = await signup('ms-b');

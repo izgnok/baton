@@ -288,6 +288,8 @@ export async function startCapture(outDir) {
     // 대기 중이던 요청을 중단한 상태(다시 보내기 버튼)
     const queued = await handlers.sendMessage({ roomId, text: '@claude 이 내용도 문서에 넣어줘' });
     await handlers.cancelRequest({ requestId: queued.id });
+    // 실행 중 요청 뒤에 대기 중인 내 요청(지금 보내기 버튼)
+    await handlers.sendMessage({ roomId, text: '@claude 표 말고 목록으로 정리해줘' });
     await sleep(300);
 
     const room03 = { roomId, tab: 'shared' };

@@ -57,6 +57,7 @@ import Testing
             == ["Opus 5.5", "Fable 5.2", "Haiku 5.5"])
         #expect([Format.effortLabel("xhigh"), Format.effortLabel("")] == ["매우 높음", ""])
         #expect(Format.statusText["cancelled"] == "중단됨")
+        #expect([Format.statusText["injecting"], Format.statusText["injected"]] == ["보내는 중", "실행 중에 보냄"])
         #expect(Format.errorText("NOT_CANCELLABLE") == "이미 끝났거나 중단할 수 없는 요청이에요")
     }
 

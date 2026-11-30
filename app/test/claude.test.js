@@ -43,7 +43,7 @@ test('성공: 이벤트 수·sessionId·result, stdin 으로 프롬프트, resum
   assert.deepEqual(result, { sessionId: SID, result: 'ok', permissionDenials: [] });
   assert.equal(rec.stdin, '프롬프트\n두 줄');
   assert.equal(fs.realpathSync(rec.cwd), fs.realpathSync(tmp));
-  assert.deepEqual(rec.argv, ['-p', '--output-format', 'stream-json', '--verbose', '--forward-subagent-text', '--disallowedTools', 'AskUserQuestion']);
+  assert.deepEqual(rec.argv, ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--replay-user-messages', '--forward-subagent-text', '--disallowedTools', 'AskUserQuestion']);
 });
 
 test('옵션은 각각 정확한 인자로 들어간다', async () => {
@@ -51,7 +51,7 @@ test('옵션은 각각 정확한 인자로 들어간다', async () => {
     sessionId: 'abc', addDirs: ['/r1', '/r2'], systemPrompt: '목차', mcpConfigPath: '/m.json', permissionMode: 'manual',
   });
   assert.deepEqual(rec.argv, [
-    '-p', '--output-format', 'stream-json', '--verbose', '--forward-subagent-text', '--resume', 'abc',
+    '-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--replay-user-messages', '--forward-subagent-text', '--resume', 'abc',
     '--add-dir', '/r1', '--add-dir', '/r2', '--append-system-prompt', '목차',
     '--mcp-config', '/m.json', '--permission-prompt-tool', 'mcp__rooms__approve',
     '--permission-mode', 'manual', '--disallowedTools', 'AskUserQuestion',
@@ -70,14 +70,14 @@ test('env 는 환경 변수에 더해지고, allowedTools 는 한 개씩 인자�
     env: { EXTRA_FLAG: 'on' }, allowedTools: ['mcp__rooms__git_read', 'Read(//a/**)'],
   });
   assert.deepEqual(rec.argv, [
-    '-p', '--output-format', 'stream-json', '--verbose', '--forward-subagent-text', '--disallowedTools', 'AskUserQuestion', '--allowedTools', 'mcp__rooms__git_read', 'Read(//a/**)',
+    '-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--replay-user-messages', '--forward-subagent-text', '--disallowedTools', 'AskUserQuestion', '--allowedTools', 'mcp__rooms__git_read', 'Read(//a/**)',
   ]);
   assert.equal(rec.extraFlag, 'on');
 });
 
 test('model·effort 는 있을 때만 --model·--effort 로, 빈 값이면 안 붙는다', async () => {
   const withBoth = await run('stream-ok.jsonl', { model: 'opus', effort: 'high' });
-  assert.deepEqual(withBoth.rec.argv, ['-p', '--output-format', 'stream-json', '--verbose', '--forward-subagent-text', '--model', 'opus', '--effort', 'high', '--disallowedTools', 'AskUserQuestion']);
+  assert.deepEqual(withBoth.rec.argv, ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--replay-user-messages', '--forward-subagent-text', '--model', 'opus', '--effort', 'high', '--disallowedTools', 'AskUserQuestion']);
   const empty = await run('stream-ok.jsonl', { model: '', effort: undefined });
   assert.equal(empty.rec.argv.includes('--model') || empty.rec.argv.includes('--effort'), false);
 });
@@ -137,6 +137,54 @@ test('AbortSignal 로 중단하면 CLAUDE_KILLED', async () => {
   const ac = new AbortController();
   ac.abort();
   await assert.rejects(run('stream-ok.jsonl', { signal: ac.signal }), { message: 'CLAUDE_KILLED' });
+});
+
+test('stream-json 입력: 첫 프롬프트는 uuid 가 붙은 user 메시지 한 줄, isReplay 이벤트는 onEvent 로 안 넘긴다', async () => {
+  const { events, rec } = await run('stream-ok.jsonl');
+  assert.equal(rec.stdin, '프롬프트\n두 줄'); // 가짜 claude 가 첫 메시지의 content 를 기록한다
+  assert.equal(events.filter((e) => e.type === 'user').length, 0);
+  assert.equal(events.length, lines('stream-ok.jsonl').length);
+});
+
+test('끼워 넣기: 실행 중 넣은 글이 읽히고, 모두 되돌아온 result 에서 stdin 이 닫히며 그 뒤 inject 는 false', async () => {
+  const out = path.join(tmp, 'inject-out.json');
+  let inject;
+  await run('stream-ok.jsonl', {
+    env: { FAKE_INJECT_WAIT: '30', FAKE_INJECT_OUT: out },
+    onInject: (fn) => { inject = fn; },
+  });
+  assert.equal(typeof inject, 'function');
+  // 이미 끝났다(stdin 닫힘)
+  assert.equal(inject('늦은 글'), false);
+});
+
+test('끼워 넣기: 글을 넣고 result 가 먼저 와도 아직 안 읽힌 글이 있으면 stdin 을 열어 두고 다음 result 에서 닫는다', async () => {
+  const out = path.join(tmp, 'inject-out2.json');
+  const { events } = await run('stream-ok.jsonl', {
+    env: { FAKE_INJECT_OUT: out },
+    onInject: (inject) => assert.equal(inject('추가 글', 'u-1'), true),
+  });
+  assert.deepEqual(JSON.parse(fs.readFileSync(out, 'utf8')), ['추가 글']);
+  assert.equal(events.filter((e) => e.type === 'result').length, 2); // 새 차례로 한 번 더 답했다
+  assert.equal(events.filter((e) => e.type === 'user').length, 0);
+});
+
+test('끼워 넣기: 첫 result 전에 읽힌 글은 result 한 번으로 끝난다', async () => {
+  const out = path.join(tmp, 'inject-out3.json');
+  const { events } = await run('stream-ok.jsonl', {
+    env: { FAKE_INJECT_WAIT: '3000', FAKE_INJECT_OUT: out },
+    onInject: (inject) => inject('중간에 넣음'),
+  });
+  assert.deepEqual(JSON.parse(fs.readFileSync(out, 'utf8')), ['중간에 넣음']);
+  assert.equal(events.filter((e) => e.type === 'result').length, 1);
+});
+
+test('슬래시 명령은 예전처럼 텍스트로 넣고 끼워 넣기 함수를 주지 않는다', async () => {
+  let called = false;
+  const { rec } = await run('stream-ok.jsonl', { prompt: '/compact', onInject: () => { called = true; } });
+  assert.equal(rec.stdin, '/compact');
+  assert.deepEqual(rec.argv, ['-p', '--output-format', 'stream-json', '--verbose', '--forward-subagent-text', '--disallowedTools', 'AskUserQuestion']);
+  assert.equal(called, false);
 });
 
 test('실제 claude (RUN_REAL_CLAUDE=1 일 때만)', { skip: !process.env.RUN_REAL_CLAUDE }, async () => {

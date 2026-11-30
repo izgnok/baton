@@ -43,6 +43,15 @@ import Testing
         #expect(ToolText.summary(name: "Foo", input: nil).detail == "")
     }
 
+    @Test func sendMessageShowsRecipientAndBody() {
+        let input: JSON = .object(["to": .string("researcher"), "message": .string("로그도 같이 봐 줘\n끝나면 알려 줘")])
+        let s = ToolText.summary(name: "SendMessage", input: input)
+        #expect(s.label == "에이전트에 메시지 전송됨")
+        #expect(s.detail == "researcher")
+        #expect(ToolText.body(name: "SendMessage", input: input) == "로그도 같이 봐 줘\n끝나면 알려 줘")
+        #expect(ToolText.body(name: "Bash", input: .object(["command": .string("ls")])) == nil)
+    }
+
     @Test func homeBecomesTilde() {
         #expect(ToolText.shortPath("/Users/me/x/y.md", home: "/Users/me") == "~/x/y.md")
         #expect(ToolText.shortPath("/Users/meow/y.md", home: "/Users/me") == "/Users/meow/y.md")
