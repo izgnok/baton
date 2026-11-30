@@ -60,5 +60,3 @@ npm run test:mac
 - `npm test` — 서버·코어(Node) 테스트, `npm run test:mac` — 맥 앱 로직(Swift Testing)
 - `cd app && node main/core.js --smoke` — 서버·연결·승인 도구가 도는지 창 없이 점검
 - `BATON_HOME=$(mktemp -d) BATON_SCREENSHOT=<폴더> "$HOME/Applications/Baton.app/Contents/MacOS/Baton"` — 가짜 데이터로 화면 캡처 21장
-
-Electron 앱(`npm start -w app`, `npm run host`)은 맥 앱 전환 확인이 끝나면 지운다.

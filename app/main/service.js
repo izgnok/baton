@@ -24,7 +24,7 @@ import { createRoomTools } from './roomTools.js';
 const here = path.dirname(fileURLToPath(import.meta.url));
 
 /**
- * Electron 과 무관한 앱 로직. 화면 알림은 emit, 업데이트 후 다시 켜기는 relaunch 로 밖에 맡긴다
+ * 화면(Swift 앱)과 무관한 앱 로직. 코어(core.js)가 stdio 로 감싼다. 화면 알림은 emit, 업데이트 후 다시 켜기는 relaunch 로 밖에 맡긴다
  * @param {{emit: (event: string, payload: any) => void, relaunch: () => void}} p
  */
 export function createService({ emit, relaunch }) {
@@ -610,7 +610,7 @@ export function createService({ emit, relaunch }) {
   return { handlers: wrapped, start, stop, onFocus, getClient: () => client };
 }
 
-// 자체 점검: 창 없이 서버·클라이언트·승인 MCP 가 Electron 안에서 도는지 확인한다(claude 실행은 안 한다)
+// 자체 점검: 창 없이 서버·클라이언트·승인 MCP 가 도는지 확인한다(claude 실행은 안 한다)
 export async function smoke() {
   const out = {};
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'rooms-smoke-'));
@@ -666,7 +666,6 @@ export async function smoke() {
     await server?.close().catch(() => {});
     fs.rmSync(tmp, { recursive: true, force: true });
   }
-  out.electron = process.versions.electron ?? null;
   // claude 로그인 안 돼 있어도 점검 자체는 성공으로 본다(로그인 여부는 값으로 보고)
   const required = ['server', 'signup', 'connect', 'roomCreate', 'approveMcp'];
   const ok = required.every((k) => out[k]?.ok) && out.approveMcp?.hasApprove && out.approveMcp?.hasGitRead && out.approveMcp?.allowWorks;

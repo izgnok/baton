@@ -46,7 +46,7 @@ public func markdownBlocks(_ text: String) -> [MarkdownBlock] {
         let inline = run.inlinePresentationIntent ?? []
         var piece: AttributedString
         if inline.contains(.softBreak) || inline.contains(.lineBreak) {
-            piece = AttributedString("\n") // 줄바꿈은 그대로 보인다(Electron 쪽 breaks: true 와 같음)
+            piece = AttributedString("\n") // 줄바꿈은 그대로 보인다
         } else {
             piece = AttributedString(parsed[run.range])
             if let url = piece.link, !allowedSchemes.contains(url.scheme?.lowercased() ?? "") { piece.link = nil }

@@ -64,7 +64,7 @@ final class CaptureDriver {
         case "room":
             await app.ensureUser()
             app.screen = .room(id: opts["roomId"]?.int ?? 0, tab: opts["tab"]?.string ?? "repos", preview: opts["preview"]?.string)
-            // 방 화면이 만들어져 불러오기를 마칠 때까지(최대 5초), 그 뒤 Electron 캡처처럼 1.2초(미리보기는 +0.8초) 더 기다린다
+            // 방 화면이 만들어져 불러오기를 마칠 때까지(최대 5초), 그 뒤 1.2초(미리보기는 +0.8초) 더 기다린다
             try? await Task.sleep(for: .milliseconds(100))
             for _ in 0..<50 where !(app.currentRoom?.loaded ?? false) { try? await Task.sleep(for: .milliseconds(100)) }
             try? await Task.sleep(for: .milliseconds(1200 + (opts["preview"] != nil ? 800 : 0)))

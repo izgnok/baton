@@ -1,6 +1,6 @@
 import Foundation
 
-/// 입력창 자동완성의 순수 계산(`app/renderer/complete.js`). 위치는 JS 와 같이 UTF-16 단위(NSTextView 의 NSRange 와도 같다)
+/// 입력창 자동완성의 순수 계산. 위치는 UTF-16 단위(NSTextView 의 NSRange 와도 같다)
 public enum Complete {
     public enum Kind: Sendable, Equatable { case slash, mention }
 

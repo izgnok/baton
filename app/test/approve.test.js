@@ -58,7 +58,6 @@ test('mcp.json 은 600, close 후 임시 폴더와 포트가 없어진다', asyn
   const dir = path.dirname(bridge.mcpConfigPath);
   assert.equal(fs.statSync(bridge.mcpConfigPath).mode & 0o777, 0o600);
   const cfg = JSON.parse(fs.readFileSync(bridge.mcpConfigPath, 'utf8')).mcpServers.rooms;
-  assert.equal(cfg.env.ELECTRON_RUN_AS_NODE, '1');
   assert.equal(cfg.env.BATON_APPROVE_PORT, String(bridge.port));
   assert.ok(fs.existsSync(cfg.args[0]));
   await bridge.close();

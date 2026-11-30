@@ -30,8 +30,7 @@ public struct MemberStatus: Equatable, Sendable {
     }
 }
 
-/// 화면에 쓰는 문구·시간 변환. 결과는 `app/renderer/format.js` 와 같되,
-/// UI 점검표(docs/2026-11-27-ui-review.md 4장)에서 바꾸기로 한 문구는 바뀐 것으로 낸다.
+/// 화면에 쓰는 문구·시간 변환. 문구는 UI 점검표(docs/2026-11-27-ui-review.md 4장) 기준.
 public enum Format {
     private static let errorTexts: [String: String] = [
         "EMAIL_TAKEN": "이미 가입한 이메일이에요",
