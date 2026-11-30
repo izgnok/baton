@@ -5,18 +5,15 @@ struct RoomView: View {
     let app: AppModel
     @Local private var model: RoomModel
     @Local private var forkOpen = false
+    /// 방을 열자마자 미리보기 창으로 띄울 파일(캡처가 쓴다)
+    private let initialPreview: String?
 
     static let tabs = [("repos", "레포"), ("shared", "공유 파일"), ("members", "참여자")]
 
     init(app: AppModel, id: Int, tab: String, preview: String? = nil) {
         self.app = app
-        _model = State(initialValue: RoomModel(roomId: id, app: app, tab: tab, preview: preview))
-    }
-
-    private struct PreviewItem: Identifiable { let id: String }
-
-    private var previewItem: Binding<PreviewItem?> {
-        Binding(get: { model.preview.map(PreviewItem.init) }, set: { if $0 == nil { model.preview = nil } })
+        initialPreview = preview
+        _model = State(initialValue: RoomModel(roomId: id, app: app, tab: tab))
     }
 
     var body: some View {
@@ -37,7 +34,6 @@ struct RoomView: View {
             return .handled
         })
         .tint(Theme.accentText)
-        .sheet(item: previewItem) { PreviewSheet(model: model, path: $0.id) }
         .sheet(isPresented: $forkOpen) {
             FormSheet(
                 title: "이 대화로 새 방 만들기", submitLabel: "새 방 만들기",
@@ -51,8 +47,12 @@ struct RoomView: View {
         .task {
             app.currentRoom = model
             await model.start()
+            if let p = initialPreview { model.openPreview(p) }
         }
-        .onDisappear { if app.currentRoom === model { app.currentRoom = nil } }
+        .onDisappear {
+            if app.currentRoom === model { app.currentRoom = nil }
+            PreviewWindows.shared.close(room: model) // 방을 나가면 그 방의 미리보기 창도 닫는다
+        }
         .onChange(of: app.connected) { old, new in
             if new && !old { Task { await model.load() } } // 연결이 돌아오면 다시 읽는다
         }

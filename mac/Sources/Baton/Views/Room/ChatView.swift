@@ -28,7 +28,8 @@ struct ChatView: View {
                 .padding(.horizontal, 20)
                 .environment(\.chatWidth, max(320, width - 40))
             }
-            .defaultScrollAnchor(.bottom)
+            // 메시지는 위에서부터 쌓는다(defaultScrollAnchor(.bottom) 이면 짧은 대화가 아래로 붙어 위가 빈다).
+            // 방을 열면 읽기가 끝날 때 stick 으로 맨 아래로 내려간다
             .background(GeometryReader { g in Color.clear.preference(key: WidthKey.self, value: g.size.width) })
             .onPreferenceChange(WidthKey.self) { if $0 > 0 { width = $0 } }
             .onChange(of: model.version) {

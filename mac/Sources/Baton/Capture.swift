@@ -91,18 +91,23 @@ final class CaptureDriver {
         }
     }
 
-    /// 창 내용을 PNG 로 저장한다. 맥 기본 시트는 별도 창이라 창 내용에 안 찍히므로 시트 창을 따로 그려 제자리에 얹는다
+    /// 창 내용을 PNG 로 저장한다. 맥 기본 시트와 미리보기 창은 별도 창이라 창 내용에 안 찍히므로 각각 따로 그려 제자리에 얹는다
     private func snapshot(to url: URL) async throws {
-        guard let window = NSApp.windows.first(where: { $0.contentView != nil && $0.isVisible && $0.sheetParent == nil && !($0 is NSPanel) }),
+        let previews = PreviewWindows.shared
+        guard let window = NSApp.windows.first(where: { $0.contentView != nil && $0.isVisible && $0.sheetParent == nil && !($0 is NSPanel) && !previews.isPreview($0) }),
               let view = window.contentView else { throw CocoaError(.fileNoSuchFile) }
         let main = try await render(view)
-        if let sheet = window.attachedSheet, let sv = sheet.contentView {
-            let sheetRep = try await render(sv)
-            let origin = Self.offset(of: sv, in: view, sheetFrame: window.convertFromScreen(sheet.frame))
+        var overlays: [NSWindow] = []
+        if let sheet = window.attachedSheet { overlays.append(sheet) }
+        overlays += previews.windows.filter(\.isVisible)
+        for w in overlays {
+            guard let sv = w.contentView else { continue }
+            let rep = try await render(sv)
+            let origin = Self.offset(of: sv, in: view, sheetFrame: window.convertFromScreen(w.frame))
             Self.draw(into: main) {
                 let r = NSRect(origin: origin, size: sv.bounds.size)
                 NSBezierPath(roundedRect: r, xRadius: 10, yRadius: 10).addClip()
-                sheetRep.draw(in: r)
+                rep.draw(in: r)
                 NSColor.separatorColor.setStroke()
                 let border = NSBezierPath(roundedRect: r.insetBy(dx: 0.5, dy: 0.5), xRadius: 10, yRadius: 10)
                 border.lineWidth = 1

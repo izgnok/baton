@@ -3,8 +3,6 @@ import Foundation
 /// 지금 창에 열려 있는 시트 종류(승인 창 제외)
 public enum SheetKind: Sendable, Equatable {
     case none
-    /// 공유 파일 미리보기
-    case preview
     /// 바뀐 내용 시트
     case update
     /// 입력 시트(사용자가 쓰는 중일 수 있다)
@@ -29,7 +27,7 @@ public enum SheetPolicy {
     public static func onApproval(open: SheetKind) -> ApprovalAction {
         switch open {
         case .none: .showNow
-        case .preview, .update: .closeSheetThenShow
+        case .update: .closeSheetThenShow
         case .form, .confirm: .waitWithBanner
         }
     }

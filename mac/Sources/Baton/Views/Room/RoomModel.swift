@@ -173,8 +173,6 @@ final class RoomModel {
     var scrollRequest: ScrollRequest?
     /// 공유 파일 경로 목록(공유 파일 탭)
     var shared: [String]?
-    /// 미리보기 시트로 열 공유 파일 경로
-    var preview: String?
     /// 내가 나가거나 지운 방의 삭제 알림은 따로 안내하지 않는다
     @ObservationIgnored var leaving = false
 
@@ -186,11 +184,10 @@ final class RoomModel {
     /// 레포 탭 상태
     @ObservationIgnored private(set) var repos: ReposModel!
 
-    init(roomId: Int, app: AppModel, tab: String = "repos", preview: String? = nil) {
+    init(roomId: Int, app: AppModel, tab: String = "repos") {
         self.roomId = roomId
         self.app = app
         self.tab = tab
-        self.preview = preview
         composer = ComposerModel(room: self, app: app)
         repos = ReposModel(room: self)
     }
@@ -283,7 +280,10 @@ final class RoomModel {
             if m.kind == "claude_request", m.status == "done" { sharedChanged() } // Claude 가 만든 파일이 공유 목록에 생겼을 수 있다
             if m.kind == "claude_request", m.userId == me, m.status == "done" { repos.codeStatus = repos.codeStatus.filter { $0.value != "local_changes" } } // 내 실행이 끝나면 내가 고친 내용은 함께 올라갔다
         case "shared.changed":
-            if p["roomId"]?.int == roomId { sharedChanged() }
+            if p["roomId"]?.int == roomId {
+                sharedChanged()
+                PreviewWindows.shared.sharedChanged(room: self)
+            }
         case "local.repos":
             if p["roomId"]?.int == roomId, tab == "repos" { Task { await repos.refresh() } }
         case "local.code":
@@ -339,6 +339,9 @@ final class RoomModel {
         guard let j = try? await app.call("listShared", .object(["roomId": .number(Double(roomId))])) else { return }
         shared = (j.array ?? []).compactMap { $0["path"]?.string }
     }
+
+    /// 공유 파일 미리보기 창을 연다(이미 열려 있으면 앞으로)
+    func openPreview(_ path: String) { PreviewWindows.shared.open(room: self, path: path) }
 
     /// 공유 파일(path 가 없으면 공유 폴더)을 기본 앱으로 열거나 Finder 에서 보여 준다
     func openShared(_ path: String?, reveal: Bool) async {

@@ -71,7 +71,6 @@ import Testing
 @Suite struct SheetPolicyTests {
     @Test func readOnlySheetsCloseAndInputSheetsWait() {
         #expect(SheetPolicy.onApproval(open: .none) == .showNow)
-        #expect(SheetPolicy.onApproval(open: .preview) == .closeSheetThenShow)
         #expect(SheetPolicy.onApproval(open: .update) == .closeSheetThenShow)
         #expect(SheetPolicy.onApproval(open: .form) == .waitWithBanner)
         #expect(SheetPolicy.onApproval(open: .confirm) == .waitWithBanner)

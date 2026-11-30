@@ -469,7 +469,6 @@ final class AppModel {
     /// 읽기만 하는 시트를 닫는다(승인 요청이 왔을 때)
     func closeReadOnlySheet() {
         switch activeSheet {
-        case .preview: currentRoom?.preview = nil
         case .update: showUpdateDetail = false
         default: break
         }

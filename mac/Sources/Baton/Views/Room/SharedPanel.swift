@@ -47,7 +47,7 @@ struct SharedPanel: View {
     }
 
     private func row(_ f: PanelText.SharedFile) -> some View {
-        Button { model.preview = f.path } label: {
+        Button { model.openPreview(f.path) } label: {
             HStack(spacing: 8) {
                 Image(systemName: icon(f.path)).font(.system(size: 13)).foregroundStyle(Theme.sub).frame(width: 16)
                 Text(f.name).typo(.ui).foregroundStyle(Theme.text)
