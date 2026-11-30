@@ -43,7 +43,7 @@ test('성공: 이벤트 수·sessionId·result, stdin 으로 프롬프트, resum
   assert.deepEqual(result, { sessionId: SID, result: 'ok', permissionDenials: [] });
   assert.equal(rec.stdin, '프롬프트\n두 줄');
   assert.equal(fs.realpathSync(rec.cwd), fs.realpathSync(tmp));
-  assert.deepEqual(rec.argv, ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--replay-user-messages', '--forward-subagent-text', '--disallowedTools', 'AskUserQuestion']);
+  assert.deepEqual(rec.argv, ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--replay-user-messages', '--forward-subagent-text', '--chrome', '--disallowedTools', 'AskUserQuestion']);
 });
 
 test('옵션은 각각 정확한 인자로 들어간다', async () => {
@@ -51,7 +51,7 @@ test('옵션은 각각 정확한 인자로 들어간다', async () => {
     sessionId: 'abc', addDirs: ['/r1', '/r2'], systemPrompt: '목차', mcpConfigPath: '/m.json', permissionMode: 'manual',
   });
   assert.deepEqual(rec.argv, [
-    '-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--replay-user-messages', '--forward-subagent-text', '--resume', 'abc',
+    '-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--replay-user-messages', '--forward-subagent-text', '--chrome', '--resume', 'abc',
     '--add-dir', '/r1', '--add-dir', '/r2', '--append-system-prompt', '목차',
     '--mcp-config', '/m.json', '--permission-prompt-tool', 'mcp__rooms__approve',
     '--permission-mode', 'manual', '--disallowedTools', 'AskUserQuestion',
@@ -70,14 +70,14 @@ test('env 는 환경 변수에 더해지고, allowedTools 는 한 개씩 인자�
     env: { EXTRA_FLAG: 'on' }, allowedTools: ['mcp__rooms__git_read', 'Read(//a/**)'],
   });
   assert.deepEqual(rec.argv, [
-    '-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--replay-user-messages', '--forward-subagent-text', '--disallowedTools', 'AskUserQuestion', '--allowedTools', 'mcp__rooms__git_read', 'Read(//a/**)',
+    '-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--replay-user-messages', '--forward-subagent-text', '--chrome', '--disallowedTools', 'AskUserQuestion', '--allowedTools', 'mcp__rooms__git_read', 'Read(//a/**)',
   ]);
   assert.equal(rec.extraFlag, 'on');
 });
 
 test('model·effort 는 있을 때만 --model·--effort 로, 빈 값이면 안 붙는다', async () => {
   const withBoth = await run('stream-ok.jsonl', { model: 'opus', effort: 'high' });
-  assert.deepEqual(withBoth.rec.argv, ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--replay-user-messages', '--forward-subagent-text', '--model', 'opus', '--effort', 'high', '--disallowedTools', 'AskUserQuestion']);
+  assert.deepEqual(withBoth.rec.argv, ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--replay-user-messages', '--forward-subagent-text', '--chrome', '--model', 'opus', '--effort', 'high', '--disallowedTools', 'AskUserQuestion']);
   const empty = await run('stream-ok.jsonl', { model: '', effort: undefined });
   assert.equal(empty.rec.argv.includes('--model') || empty.rec.argv.includes('--effort'), false);
 });
@@ -187,7 +187,7 @@ test('슬래시 명령은 예전처럼 텍스트로 넣고 끼워 넣기 함수�
   let called = false;
   const { rec } = await run('stream-ok.jsonl', { prompt: '/compact', onInject: () => { called = true; } });
   assert.equal(rec.stdin, '/compact');
-  assert.deepEqual(rec.argv, ['-p', '--output-format', 'stream-json', '--verbose', '--forward-subagent-text', '--disallowedTools', 'AskUserQuestion']);
+  assert.deepEqual(rec.argv, ['-p', '--output-format', 'stream-json', '--verbose', '--forward-subagent-text', '--chrome', '--disallowedTools', 'AskUserQuestion']);
   assert.equal(called, false);
 });
 

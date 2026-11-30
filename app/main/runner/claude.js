@@ -23,7 +23,8 @@ export function runClaude({
   // --forward-subagent-text: 서브에이전트의 글·도구 사용을 parent_tool_use_id 와 함께 받는다
   const streamInput = !prompt.trimStart().startsWith('/');
   const args = ['-p', ...(streamInput ? ['--input-format', 'stream-json'] : []), '--output-format', 'stream-json', '--verbose',
-    ...(streamInput ? ['--replay-user-messages'] : []), '--forward-subagent-text'];
+    ...(streamInput ? ['--replay-user-messages'] : []), '--forward-subagent-text',
+    '--chrome']; // -p 에선 Claude in Chrome 이 기본으로 꺼져 있다(확장이 없는 맥은 도구가 연결 실패로 답할 뿐)
   if (sessionId) args.push('--resume', sessionId);
   if (sessionId && fork) args.push('--fork-session'); // 이어 받되 새 세션으로 갈라진다
   for (const d of addDirs) args.push('--add-dir', d);
