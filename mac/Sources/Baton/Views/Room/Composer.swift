@@ -1,10 +1,12 @@
 import SwiftUI
 
-/// 방 화면 아래 입력창: [Claude/사람] 전환 · 모델·노력 선택 · 여러 줄 입력 · [보내기] (점검표 3.4)
+/// 방 화면 아래 입력창: [Claude/사람] 전환 · 모델·노력·권한 선택 · [도구] · 여러 줄 입력 · [보내기] (점검표 3.4)
 struct Composer: View {
     let model: RoomModel
 
     private var cm: ComposerModel { model.composer }
+    @Local private var confirmBypass = false
+    @Local private var toolsOpen = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -15,6 +17,7 @@ struct Composer: View {
             if !cm.attachments.isEmpty { chips }
             HStack(alignment: .bottom, spacing: 8) {
                 attachButton
+                toolsButton
                 field
                 if cm.uploading {
                     // 큰 첨부를 올리는 동안 보내기 버튼 자리에 진행 표시
@@ -52,6 +55,11 @@ struct Composer: View {
                 }
             }
             return true
+        }
+        .sheet(isPresented: $confirmBypass) {
+            ConfirmSheet(title: "권한을 무시할까요?", message: ComposerText.bypassConfirmMessage, confirmLabel: "바꾸기", danger: true) {
+                model.savePermission(ComposerText.bypassPermission)
+            }
         }
         .zIndex(1)
     }
@@ -96,38 +104,49 @@ struct Composer: View {
         .accessibilityLabel("파일 첨부")
     }
 
-    // MARK: 줄 1: 대상 · 모델 · 노력 · 방 기본과 다를 때 안내
+    private var toolsButton: some View {
+        Button { toolsOpen.toggle() } label: {
+            Image(systemName: "puzzlepiece.extension").font(.system(size: 15)).foregroundStyle(Theme.sub)
+                .frame(width: 36, height: 36)
+                .background(RoundedRectangle(cornerRadius: Theme.radius).fill(Theme.card))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help("이 방에서 쓸 내 도구")
+        .accessibilityLabel("이 방에서 쓸 내 도구")
+        .popover(isPresented: $toolsOpen, arrowEdge: .top) { ToolsPopover(tools: model.tools) }
+    }
+
+    // MARK: 줄 1: 대상 · 모델 · 노력 · 권한
 
     private var toolbar: some View {
         let dM = model.defaultModel
         let dE = model.defaultEffort
         let mine = model.myModel
-        let differs = (!mine.model.isEmpty && mine.model != dM) || (!mine.effort.isEmpty && mine.effort != dE)
+        let help = ComposerText.roomSettingHelp(model: dM, effort: dE)
         return HStack(spacing: 8) {
             ModeSwitch(mode: cm.mode, onPick: cm.setMode)
             PickMenu(
-                title: mine.model.isEmpty ? (dM.isEmpty ? "모델 · 내 설정" : "\(Format.modelLabel(dM)) · 방 기본") : Format.modelLabel(mine.model),
-                options: [("", dM.isEmpty ? "내 설정" : "방 기본(\(Format.modelLabel(dM)))")] + modelOptions(mine.model).map { ($0, Format.modelLabel($0)) },
+                title: ComposerText.modelTitle(mine: mine.model, roomDefault: dM),
+                options: [("", ComposerText.followRoomOption(label: Format.modelLabel(dM)))] + modelOptions(mine.model).map { ($0, Format.modelLabel($0)) },
                 current: mine.model,
+                mine: !mine.model.isEmpty, help: help,
                 onPick: { model.saveMyModel(model: $0, effort: mine.effort) })
             PickMenu(
-                title: mine.effort.isEmpty ? (dE.isEmpty ? "노력 · 내 설정" : "노력 \(Format.effortLabel(dE)) · 방 기본") : "노력 \(Format.effortLabel(mine.effort))",
-                options: [("", dE.isEmpty ? "내 설정" : "방 기본(\(Format.effortLabel(dE)))")] + effortOptions(mine.effort).map { ($0, Format.effortLabel($0)) },
+                title: ComposerText.effortTitle(mine: mine.effort, roomDefault: dE),
+                options: [("", ComposerText.followRoomOption(label: Format.effortLabel(dE)))] + effortOptions(mine.effort).map { ($0, Format.effortLabel($0)) },
                 current: mine.effort,
+                mine: !mine.effort.isEmpty, help: help,
                 onPick: { model.saveMyModel(model: mine.model, effort: $0) })
-            if differs {
-                let text = "방 기본: \(Self.summary(dM, dE)) · 나: \(Self.summary(mine.model.isEmpty ? dM : mine.model, mine.effort.isEmpty ? dE : mine.effort))"
-                HStack(spacing: 8) {
-                    Text(text).typo(.caption).foregroundStyle(Theme.sub)
-                        .lineLimit(1).truncationMode(.tail).help(text)
-                    Button("방 기본으로") { model.saveMyModel(model: "", effort: "") }
-                        .buttonStyle(.baton(.soft, .small))
-                        .layoutPriority(1)
-                }
-                Spacer(minLength: 0)
-            } else {
-                Spacer(minLength: 0)
-            }
+            PickMenu(
+                title: ComposerText.permissionTitle(model.myPermission),
+                options: ComposerText.permissionModes.map { ($0.value, ComposerText.permissionItem($0)) },
+                current: model.myPermission,
+                help: "이 방, 내 요청에만 적용돼요",
+                onPick: { mode in
+                    if mode == ComposerText.bypassPermission, model.myPermission != mode { confirmBypass = true } else { model.savePermission(mode) }
+                })
+            Spacer(minLength: 0)
         }
         .frame(height: 24)
     }
@@ -139,10 +158,6 @@ struct Composer: View {
 
     private func effortOptions(_ current: String) -> [String] {
         current.isEmpty || ComposerModel.efforts.contains(current) ? ComposerModel.efforts : ComposerModel.efforts + [current]
-    }
-
-    private static func summary(_ m: String, _ e: String) -> String {
-        [Format.modelLabel(m), Format.effortLabel(e)].filter { !$0.isEmpty }.joined(separator: " · ").nonEmpty ?? "내 Claude 설정"
     }
 
     // MARK: 줄 2: 입력칸
@@ -191,11 +206,13 @@ private struct ModeSwitch: View {
     }
 }
 
-/// 모델·노력 선택 상자: 높이 24. 첫 칸은 방 기본(빈 값)
+/// 모델·노력·권한 선택 상자: 높이 24. 모델·노력은 첫 칸이 방 설정대로(빈 값). mine 이면 앞에 작은 점("내가 바꿈")
 struct PickMenu: View {
     let title: String
     let options: [(value: String, label: String)]
     let current: String
+    var mine = false
+    var help = ""
     let onPick: (String) -> Void
 
     var body: some View {
@@ -207,6 +224,7 @@ struct PickMenu: View {
             }
         } label: {
             HStack(spacing: 4) {
+                if mine { Circle().fill(Theme.accentText).frame(width: 5, height: 5) }
                 Text(title).typo(.caption).foregroundStyle(Theme.text).lineLimit(1)
                 Image(systemName: "chevron.up.chevron.down").font(.system(size: 8, weight: .semibold)).foregroundStyle(Theme.sub)
             }
@@ -218,5 +236,6 @@ struct PickMenu: View {
         .buttonStyle(.plain)
         .menuIndicator(.hidden)
         .fixedSize()
+        .help(help)
     }
 }

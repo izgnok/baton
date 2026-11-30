@@ -156,7 +156,7 @@ test('정상: 신호 → 이벤트(system 제외) → finish, 올리는 값과 �
   assert.equal(rec.stdin, buildPrompt(a.runStart));
   assert.equal(rec.stdin, '[요청 - A]\n해줘'); // 사람끼리 채팅(chatsSince)은 넘기지 않는다
   assert.equal(rec.claudeMdEnv, '1');
-  assert.equal(argAfter(rec.argv, '--permission-mode'), 'default');
+  assert.equal(argAfter(rec.argv, '--permission-mode'), 'auto'); // 고르지 않으면 auto
   assert.equal(argAfter(rec.argv, '--permission-prompt-tool'), 'mcp__rooms__approve');
   assert.ok(argAfter(rec.argv, '--mcp-config').endsWith('mcp.json'));
   assert.equal(argAfter(rec.argv, '--add-dir'), repo.wt);
@@ -568,4 +568,34 @@ test('Claude Code 가 오래돼 모델을 못 쓴다는 오류면 onClaudeOutdat
   let other = 0;
   await runDone({ ...s2, onClaudeOutdated: () => { other++; } }, { FAKE_STREAM: path.join(fx, 'stream-error.jsonl') });
   assert.equal(other, 0);
+});
+
+test('권한 모드는 넘긴 값이 그대로 --permission-mode 로 들어간다', async () => {
+  const a = setup();
+  const { rec } = await runDone({ ...a, permissionMode: 'plan' });
+  assert.equal(argAfter(rec.argv, '--permission-mode'), 'plan');
+});
+
+test('백그라운드 작업 알림 4종만 서버로 보낸다(다른 system 이벤트는 거른다)', async () => {
+  const a = setup();
+  await runDone(a, { FAKE_STREAM: path.join(fx, 'stream-background.jsonl') });
+  const events = a.calls.filter((c) => c.type === MSG.RUN_EVENT).map((c) => c.payload.event);
+  assert.deepEqual(events.filter((e) => e.type === 'system').map((e) => e.subtype),
+    ['background_tasks_changed', 'task_started', 'task_updated', 'task_notification', 'background_tasks_changed']);
+});
+
+test('beforeClaude 는 claude 실행 직전에 불리고, 던지면 실행 없이 실패한다', async () => {
+  const a = setup();
+  const order = [];
+  const ok = await runDone({ ...a, beforeClaude: () => { order.push(fs.existsSync(path.join(tmp, 'record.json')) ? 'after' : 'before'); } }, { FAKE_TRANSCRIPT: '{"t":1}\n' });
+  assert.deepEqual([order, ok.result], [['before'], { ok: true }]);
+
+  fs.rmSync(path.join(tmp, 'record.json'));
+  const b = setup();
+  const r = await run({ ...b, beforeClaude: () => { throw new Error('MCP_CONFIG_FAILED'); } });
+  try {
+    assert.deepEqual(await r.promise, { ok: false, error: 'MCP_CONFIG_FAILED' });
+    assert.equal(fs.existsSync(r.record), false);
+    assert.ok(b.calls.some((c) => c.type === MSG.RUN_FAIL && c.payload.reason === 'MCP_CONFIG_FAILED'));
+  } finally { run.cleanup(); }
 });

@@ -1,4 +1,5 @@
 import SwiftUI
+import AppKit
 
 // MARK: 색·크기
 
@@ -373,6 +374,11 @@ struct ToolLineView: View {
             }
             .buttonStyle(.plain)
             .help(s.detail.isEmpty ? s.label : "\(s.label) · \(s.detail)")
+            // 누르면 펼치는 버튼이라 끌어서 고를 수 없다 → 오른쪽 클릭으로 경로·명령을 복사한다
+            .contextMenu {
+                Button(s.detail.isEmpty ? "복사" : "\(s.label) 내용 복사") { copy(s.detail.isEmpty ? s.label : s.detail) }
+                Button("입력 전체 복사") { copy(Self.pretty(input)) }
+            }
             if open {
                 ScrollView {
                     Text(Self.pretty(input))
@@ -385,6 +391,11 @@ struct ToolLineView: View {
             }
         }
         .boxed()
+    }
+
+    private func copy(_ s: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(s, forType: .string)
     }
 
     private static func pretty(_ j: JSON) -> String {

@@ -90,6 +90,8 @@ public enum Format {
         "CODE_CONFLICT": "공유 사본을 맞추다 충돌이 났어요",
         "CODE_SYNC_FAILED": "공유 사본을 맞추지 못했어요",
         "CLONE_FAILED": "레포를 받아 오지 못했어요",
+        "CLAUDE_JSON_UNREADABLE": "Claude Code 설정(~/.claude.json)을 읽지 못해 도구 설정을 바꿀 수 없어요",
+        "MCP_CONFIG_FAILED": "꺼 둔 도구를 적용하지 못했어요(~/.claude.json 을 읽지 못함)",
     ]
 
     /// failed·held 요청의 error 코드 → 사유 문구

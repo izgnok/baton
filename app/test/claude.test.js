@@ -48,13 +48,13 @@ test('성공: 이벤트 수·sessionId·result, stdin 으로 프롬프트, resum
 
 test('옵션은 각각 정확한 인자로 들어간다', async () => {
   const { rec } = await run('stream-ok.jsonl', {
-    sessionId: 'abc', addDirs: ['/r1', '/r2'], systemPrompt: '목차', mcpConfigPath: '/m.json', permissionMode: 'default',
+    sessionId: 'abc', addDirs: ['/r1', '/r2'], systemPrompt: '목차', mcpConfigPath: '/m.json', permissionMode: 'manual',
   });
   assert.deepEqual(rec.argv, [
     '-p', '--output-format', 'stream-json', '--verbose', '--forward-subagent-text', '--resume', 'abc',
     '--add-dir', '/r1', '--add-dir', '/r2', '--append-system-prompt', '목차',
     '--mcp-config', '/m.json', '--permission-prompt-tool', 'mcp__rooms__approve',
-    '--permission-mode', 'default', '--disallowedTools', 'AskUserQuestion',
+    '--permission-mode', 'manual', '--disallowedTools', 'AskUserQuestion',
   ]);
 });
 

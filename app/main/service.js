@@ -4,7 +4,8 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { MSG } from '@baton/shared/protocol.js';
-import { loadConfig, saveConfig, setRepoPath, addReadDirs, removeReadDir, setRoomModel, effectiveModel, setCodeApplied, batonHome } from './localConfig.js';
+import { loadConfig, saveConfig, setRepoPath, addReadDirs, removeReadDir, setRoomModel, effectiveModel, setCodeApplied, batonHome,
+  setRoomPermission, effectivePermission, disabledMcpOf, setMcpEnabled } from './localConfig.js';
 import { mergeUsage, fetchUsage } from './usage.js';
 import { createUpdater } from './updater.js';
 import { scanRepos, matchRepo, detectReadDirs } from './repoIndex.js';
@@ -14,6 +15,7 @@ import { claudeAuthStatus, claudeLogin, claudeUpdate } from './claudeAuth.js';
 import { cloneRepo as gitClone, preflight, checkRepo, safeDirName } from './runner/preflight.js';
 import { runTurn } from './runner/turn.js';
 import { roomDirOf } from './runner/sync.js';
+import { listMcp, writeDisabledMcp } from './mcpConfig.js';
 import { createSharedSync } from './sharedSync.js';
 import { attachFiles } from './attach.js';
 import { safeJoin } from '@baton/shared/paths.js';
@@ -62,6 +64,15 @@ export function createService({ emit, relaunch }) {
     }
   }
 
+  // 방 작업 폴더의 Claude Code 설정에 이 방에서 끈 커넥터를 쓴다
+  const applyDisabledMcp = (roomId) => {
+    const dir = roomDirOf(roomId);
+    let key = dir;
+    try { key = fs.realpathSync(dir); } catch { /* 아직 폴더가 없으면 그대로 */ }
+    return writeDisabledMcp({ dir: key, names: disabledMcpOf(config, roomId) });
+  };
+  const mcpCache = new Map(); // roomId → {servers, at}
+
   async function handleRunStart(runStart) {
     const { requestId, roomId } = runStart;
     const ac = new AbortController(); // 방을 여는 동안 중단 신호가 와도 놓치지 않게 먼저 만든다
@@ -95,7 +106,12 @@ export function createService({ emit, relaunch }) {
         onTool: roomToolsFor(roomId, requestId),
         readDirs: config.rooms[roomId]?.readDirs ?? [],
         repoIndex: config.repoIndex?.repos ?? [],
-        ...effectiveModel(config, roomId, state.room), // 개인 선택 → 방 기본 → 내 Claude 설정
+        ...effectiveModel(config, roomId, state.room), // 개인 선택 → 방 설정 → 내 Claude 설정
+        permissionMode: effectivePermission(config, roomId), // 내 선택(이 맥·이 방), 기본 auto
+        // 다른 프로세스가 ~/.claude.json 을 덮어썼어도 실행 직전에 끈 커넥터를 다시 맞춘다. 끈 게 없으면 실패해도 그냥 간다
+        beforeClaude: () => {
+          try { applyDisabledMcp(roomId); } catch (e) { if (disabledMcpOf(config, roomId).length) throw new Error('MCP_CONFIG_FAILED'); }
+        },
         onClaudeOutdated: () => { updateClaude('outdated'); },
         onRateLimit: (ev) => {
           const usage = mergeUsage(config.usage, ev, Date.now());
@@ -570,13 +586,35 @@ export function createService({ emit, relaunch }) {
       rescanIfMissing();
       syncShared(a.roomId).catch((e) => console.error('공유 파일 받기 실패', e));
       const mine = config.rooms[a.roomId] ?? {};
-      return { ...data, myModel: { model: mine.model ?? '', effort: mine.effort ?? '' } };
+      return { ...data, myModel: { model: mine.model ?? '', effort: mine.effort ?? '' }, myPermission: effectivePermission(config, a.roomId) };
     },
     // 채팅 맨 위에서 이전 기록 더 불러오기: { messages, hasMore }
     loadOlder: ({ roomId, beforeId }) => req(MSG.ROOM_HISTORY, { roomId, beforeId }),
     setRoomModel: ({ roomId, model, effort }) => {
       config = setRoomModel(config, roomId, model, effort);
       saveConfig(config);
+    },
+    setRoomPermission: ({ roomId, mode }) => {
+      config = setRoomPermission(config, roomId, mode);
+      saveConfig(config);
+    },
+    // 커넥터 목록: 캐시를 바로(없으면 null), 새로 읽기는 8초쯤 걸린다. 끈 목록은 이 맥 설정이 기준
+    mcpCached: ({ roomId }) => ({ ...(mcpCache.get(roomId) ?? { servers: null, at: 0 }), disabled: disabledMcpOf(config, roomId) }),
+    mcpRefresh: async ({ roomId }) => {
+      applyDisabledMcp(roomId); // 끈 상태로 읽어야 목록의 "꺼짐" 이 맞는다
+      const servers = await listMcp({ cwd: roomDirOf(roomId) });
+      const entry = { servers, at: Date.now() };
+      mcpCache.set(roomId, entry);
+      return { ...entry, disabled: disabledMcpOf(config, roomId) };
+    },
+    setMcpEnabled: ({ roomId, name, enabled }) => {
+      if (typeof name !== 'string' || !name || typeof enabled !== 'boolean') throw new Error('INVALID_INPUT');
+      const next = setMcpEnabled(config, roomId, name, enabled);
+      const prev = config;
+      config = next;
+      try { applyDisabledMcp(roomId); } catch (e) { config = prev; throw e; } // 설정 파일에 못 쓰면 바꾼 척하지 않는다
+      saveConfig(config);
+      return disabledMcpOf(config, roomId);
     },
     setRoomSettings: (a) => req(MSG.ROOM_SETTINGS, a),
     getUsage: () => config.usage ?? null,

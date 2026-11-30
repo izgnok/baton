@@ -151,7 +151,7 @@ public enum PanelText {
     /// 글로 보여 줄 수 없는 파일인지(앞 8KB 에 NUL 바이트가 있으면 바이너리로 본다)
     public static func isBinary(_ data: Data) -> Bool { data.prefix(8192).contains(0) }
 
-    /// 방 기본 모델·노력 요약(비어 있으면 "내 Claude 설정")
+    /// 방 설정 모델·노력 요약(비어 있으면 "내 Claude 설정")
     public static func modelSummary(model: String, effort: String) -> String {
         let s = [Format.modelLabel(model), Format.effortLabel(effort)].filter { !$0.isEmpty }.joined(separator: " · ")
         return s.isEmpty ? "내 Claude 설정" : s

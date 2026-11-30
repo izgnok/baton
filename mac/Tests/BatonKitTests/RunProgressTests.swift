@@ -107,7 +107,7 @@ import Testing
         let plain = try parse(#"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"done"}]}}"#)
         #expect(plain.map(\.kind) == [.toolResult(toolUseId: "t1", asyncLaunch: false)])
         let done = try parse(#"{"type":"system","subtype":"task_notification","tool_use_id":"t1","status":"completed"}"#)
-        #expect(done.map(\.kind) == [.taskDone(toolUseId: "t1")])
+        #expect(done.map(\.kind) == [.taskDone(toolUseId: "t1")]) // task_id 가 없으면 작업 칸 쪽 이벤트는 없다
         #expect(try parse(#"{"type":"system","subtype":"init"}"#).isEmpty)
     }
 }

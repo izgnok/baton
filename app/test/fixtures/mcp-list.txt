@@ -1,0 +1,39 @@
+Checking MCP server health…
+
+claude.ai Claude Data: https://api.anthropic.com/api/dashboards/mcp - ✔ Connected
+claude.ai Claude Docs: https://api.anthropic.com/v1/pages/mcp - ✔ Connected
+claude.ai Meetings: https://api.anthropic.com/api/meetings/mcp - ✔ Connected
+claude.ai Google Slides: https://slidesmcp.googleapis.com/mcp/v1 - ✔ Connected
+claude.ai Google Sheets: https://sheetsmcp.googleapis.com/mcp/v1 - ✔ Connected
+claude.ai Google Docs: https://docsmcp.googleapis.com/mcp/v1 - ✔ Connected
+claude.ai Google Calendar: https://calendarmcp.googleapis.com/mcp/v1 - ✔ Connected
+claude.ai Gmail: https://gmailmcp.googleapis.com/mcp/v1 - ✔ Connected
+claude.ai Google Drive: https://drivemcp.googleapis.com/mcp/v1 - ✔ Connected
+claude.ai Slack: https://mcp.slack.com/mcp - ! Needs authentication
+claude.ai Notion: https://mcp.notion.com/mcp - ✔ Connected
+claude.ai monday.com: https://mcp.monday.com/mcp - ! Needs authentication
+claude.ai Linear: https://mcp.linear.app/mcp - ! Needs authentication
+claude.ai Intercom: https://mcp.intercom.com/mcp - ! Needs authentication
+claude.ai HubSpot: https://mcp.hubspot.com/anthropic - ! Needs authentication
+claude.ai Canva: https://mcp.canva.com/mcp - ✔ Connected
+claude.ai Box: https://mcp.box.com - ! Needs authentication
+claude.ai Asana: https://mcp.asana.com/v2/mcp - ! Needs authentication
+claude.ai Muin Studio: https://studio-mcp.muin.dev/mcp - ✔ Connected
+claude.ai Atlassian MCP: https://mcp.atlassian.com/v2/mcp - ! Needs authentication
+claude.ai Datadog: https://mcp.datadoghq.com/api/unstable/mcp-server/mcp - ✔ Connected
+claude.ai Microsoft 365: https://microsoft365.mcp.claude.com/mcp - ! Needs authentication
+claude.ai Atlassian Rovo: https://mcp.atlassian.com/v1/mcp/authv2 - ! Needs authentication
+claude.ai Figma: https://mcp.figma.com/mcp - ✔ Connected
+plugin:context7:context7: https://mcp.context7.com/mcp?client=claude-code-plugin (HTTP) - ✔ Connected
+idea: http://127.0.0.1:64342/stream (HTTP) - ✔ Connected
+atlassian: sh -c T="$(cat "$HOME/.atlassian_token")"; CONFLUENCE_API_TOKEN="$T" JIRA_API_TOKEN="$T" exec uvx mcp-atlassian - ✔ Connected
+mysql-mrs-dv: npx -y @benborla29/mcp-server-mysql - ✔ Connected
+mysql-mrs-st2: npx -y @benborla29/mcp-server-mysql - ✔ Connected
+mysql-ats-dv: npx -y @benborla29/mcp-server-mysql - ✘ Failed to connect — CONNECTION_CLOSED: Connection closed
+mysql-ats-st: npx -y @benborla29/mcp-server-mysql - ✘ Failed to connect — CONNECTION_CLOSED: Connection closed
+mysql-ats-st2: npx -y @benborla29/mcp-server-mysql - ✘ Failed to connect — CONNECTION_CLOSED: Connection closed
+mysql-builder-dv: npx -y @benborla29/mcp-server-mysql - ✘ Failed to connect — CONNECTION_CLOSED: Connection closed
+mysql-builder-st: npx -y @benborla29/mcp-server-mysql - ✘ Failed to connect — CONNECTION_CLOSED: Connection closed
+mysql-builder-st2: npx -y @benborla29/mcp-server-mysql - ✘ Failed to connect — CONNECTION_CLOSED: Connection closed
+mysql-mrs-st: npx -y @benborla29/mcp-server-mysql - ✔ Connected
+mysql-mrs-st2-rep: npx -y @benborla29/mcp-server-mysql - ✘ Failed to connect — CONNECTION_CLOSED: Connection closed

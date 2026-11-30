@@ -1,0 +1,11 @@
+{"type":"system","subtype":"init","cwd":"/x","model":"m","session_id":"11111111-2222-3333-4444-555555555555"}
+{"type":"system","subtype":"task_summary","detail":"x","session_id":"11111111-2222-3333-4444-555555555555"}
+{"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"b1","run_id":"r1","task_type":"local_bash","description":"Run sleep"}],"session_id":"11111111-2222-3333-4444-555555555555"}
+{"type":"system","subtype":"task_started","task_id":"b1","run_id":"r1","tool_use_id":"t1","description":"Run sleep","is_backgrounded":true,"task_type":"local_bash","session_id":"11111111-2222-3333-4444-555555555555"}
+{"type":"system","subtype":"thinking_tokens","estimated_tokens":50,"session_id":"11111111-2222-3333-4444-555555555555"}
+{"type":"system","subtype":"post_turn_summary","status_category":"completed","session_id":"11111111-2222-3333-4444-555555555555"}
+{"type":"result","subtype":"success","is_error":false,"result":"ok","session_id":"11111111-2222-3333-4444-555555555555","permission_denials":[]}
+{"type":"system","subtype":"task_updated","task_id":"b1","run_id":"r1","patch":{"status":"completed","end_time":1},"session_id":"11111111-2222-3333-4444-555555555555"}
+{"type":"system","subtype":"task_notification","task_id":"b1","run_id":"r1","tool_use_id":"t1","status":"completed","session_id":"11111111-2222-3333-4444-555555555555"}
+{"type":"system","subtype":"background_tasks_changed","tasks":[],"session_id":"11111111-2222-3333-4444-555555555555"}
+{"type":"result","subtype":"success","is_error":false,"result":"done","session_id":"11111111-2222-3333-4444-555555555555","permission_denials":[]}

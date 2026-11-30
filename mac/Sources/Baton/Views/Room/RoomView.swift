@@ -129,6 +129,7 @@ struct RoomView: View {
             case "shared": SharedPanel(model: model)
             default: MembersPanel(model: model)
             }
+            BackgroundPanel(tasks: model.background)
         }
         .background(Theme.panel)
     }

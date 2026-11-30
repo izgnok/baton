@@ -19,6 +19,8 @@ const memoryIndexOf = (roomDir) => {
 // 읽기 허용 규칙. Claude Code 권한 규칙에서 절대 경로는 // 로 시작한다
 const readRules = (dirs) => dirs.flatMap((d) => ['Read', 'Glob', 'Grep'].map((t) => `${t}(/${d}/**)`));
 
+const BACKGROUND_SYSTEM = new Set(['task_started', 'task_updated', 'task_notification', 'background_tasks_changed']);
+
 const isGitDir = (d) => fs.existsSync(path.join(d, '.git'));
 
 /**
@@ -30,13 +32,13 @@ const isGitDir = (d) => fs.existsSync(path.join(d, '.git'));
  *   lastApplied?: Record<string, string>, onCodeApplied?: (repoId: number, snapshot: string|null) => void,
  *   beforeSync?: () => Promise<unknown>, ensureSource?: (repo: object) => Promise<string>, onTool?: (name: string, input: object) => Promise<string>,
  *   readDirs?: string[], repoIndex?: {path: string, name: string, remoteUrl: string}[],
- *   model?: string, effort?: string, onRateLimit?: (ev: object) => void, onClaudeOutdated?: () => void,
+ *   model?: string, effort?: string, permissionMode?: string, beforeClaude?: () => unknown, onRateLimit?: (ev: object) => void, onClaudeOutdated?: () => void,
  *   claudeBin?: string, heartbeatMs?: number, signal?: AbortSignal}} opts
  * @returns {Promise<{ok: boolean, error?: string}>}
  */
 export async function runTurn({
   runStart, roomState, roomRepoPaths, client, http, askUser, closeApproval, beforeSync,
-  lastApplied = {}, onCodeApplied, ensureSource, onTool, readDirs = [], repoIndex = [], model, effort, onRateLimit, onClaudeOutdated, claudeBin, heartbeatMs = 10000, signal,
+  lastApplied = {}, onCodeApplied, ensureSource, onTool, readDirs = [], repoIndex = [], model, effort, permissionMode = 'auto', beforeClaude, onRateLimit, onClaudeOutdated, claudeBin, heartbeatMs = 10000, signal,
 }) {
   const { requestId, roomId } = runStart;
   const send = (type, payload) => Promise.resolve().then(() => client.request(type, payload));
@@ -103,6 +105,7 @@ export async function runTurn({
       },
     });
 
+    await beforeClaude?.(); // 실행 직전 마지막 준비(방별 커넥터 끄기 적용). 던지면 실행도 실패한다
     const result = await runClaude({
       cwd: roomDir,
       prompt,
@@ -113,14 +116,14 @@ export async function runTurn({
       allowedTools: ['mcp__rooms__git_read', ...ROOM_READ_TOOLS, ...readRules(readPaths)],
       systemPrompt,
       mcpConfigPath: bridge.mcpConfigPath,
-      permissionMode: 'default',
+      permissionMode,
       model,
       effort,
       claudeBin,
       signal,
       onEvent: (ev) => {
-        // hook·init 은 화면에 필요 없다. 서브에이전트가 끝났다는 알림만 통과(백그라운드 서브에이전트의 "끝남" 표시)
-        if (ev.type === 'system' && ev.subtype !== 'task_notification') return;
+        // hook·init 은 화면에 필요 없다. 백그라운드 작업(셸·서브에이전트)의 시작·변화·끝남 알림만 통과
+        if (ev.type === 'system' && !BACKGROUND_SYSTEM.has(ev.subtype)) return;
         // 내 사용량은 서버로 보내지 않고 이 PC 에만 둔다
         if (ev.type === 'rate_limit_event') { try { onRateLimit?.(ev); } catch { /* 저장 실패는 실행을 막지 않는다 */ } return; }
         // 이 맥의 Claude Code 가 오래돼 모델을 못 쓰면 업데이트를 맡긴다(사용자는 [다시 보내기])

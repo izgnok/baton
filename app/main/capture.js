@@ -147,7 +147,7 @@ export async function startCapture(outDir) {
     // 멤버 탭의 연결 요약
     await b.request(MSG.MEMBER_STATUS, { roomId, status: { repos: ['payment-api'], readDirs: ['notes'], claude: true } });
     await c.request(MSG.MEMBER_STATUS, { roomId, status: { repos: [], readDirs: [], claude: false } });
-    // 방 기본 모델·노력(방장 = A)
+    // 방 설정 모델·노력(방장 = A)
     await handlers.setRoomSettings({ roomId, defaultModel: 'claude-opus-5-5', defaultEffort: 'high' });
     const notes = path.join(tmp, 'notes');
     fs.mkdirSync(notes);
@@ -273,6 +273,14 @@ export async function startCapture(outDir) {
       await event(requestId, inner('r1', tool('rc1', 'Read', { file_path: '/Users/haeun/repos/payment-api/logs/payment.log' })));
       await event(requestId, result('r1', 'Async agent launched successfully.'));
       await event(requestId, tool('r2', 'Bash', { command: 'grep -rn "timeout" src/payment --include=*.js | head -50' }));
+      // 백그라운드 작업 칸: 돌고 있는 셸 1개 + 끝난 서브에이전트·셸 2개
+      const bg = (ev) => event(requestId, { type: 'system', ...ev });
+      await bg({ subtype: 'task_started', task_id: 'bg-test', tool_use_id: 'x1', description: '결제 테스트 전체 실행', task_type: 'local_bash', is_backgrounded: true });
+      await bg({ subtype: 'task_started', task_id: 'bg-agent', tool_use_id: 'x2', description: '재시도 코드 위치 찾기', task_type: 'local_agent', is_backgrounded: true });
+      await bg({ subtype: 'task_started', task_id: 'bg-tail', tool_use_id: 'x3', description: 'tail -f logs/payment.log', task_type: 'local_bash', is_backgrounded: true });
+      await bg({ subtype: 'task_notification', task_id: 'bg-agent', tool_use_id: 'x2', status: 'completed' });
+      await bg({ subtype: 'task_updated', task_id: 'bg-tail', patch: { status: 'completed', end_time: Date.now() } });
+      await bg({ subtype: 'background_tasks_changed', tasks: [{ task_id: 'bg-test', task_type: 'local_bash', description: '결제 테스트 전체 실행' }] });
       hb = setInterval(() => b.request(MSG.RUN_HEARTBEAT, { requestId }).catch(() => {}), 5000);
       await b.request(MSG.RUN_APPROVAL, { requestId, state: 'pending', toolName: 'Bash' });
     });

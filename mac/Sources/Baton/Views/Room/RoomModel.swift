@@ -160,6 +160,10 @@ final class RoomModel {
     var messages: [ChatMessage] = []
     var memberStatus: [Int: MemberStatus] = [:]
     var myModel = (model: "", effort: "")
+    /// 내 권한 모드(이 맥·이 방). 기본 auto
+    var myPermission = ComposerText.defaultPermission
+    /// 백그라운드 작업 칸에 보일 작업(돌고 있는 것 + 마지막 작업 요청에서 끝난 것)
+    private(set) var background: [BackgroundTask] = []
     var tab: String
     var loaded = false
     private(set) var items: [ChatItem] = []
@@ -190,6 +194,8 @@ final class RoomModel {
     @ObservationIgnored private(set) var composer: ComposerModel!
     /// 레포 탭 상태
     @ObservationIgnored private(set) var repos: ReposModel!
+    /// 도구(커넥터) 팝오버 상태
+    @ObservationIgnored private(set) var tools: ToolsModel!
 
     init(roomId: Int, app: AppModel, tab: String = "repos") {
         self.roomId = roomId
@@ -197,6 +203,7 @@ final class RoomModel {
         self.tab = tab
         composer = ComposerModel(room: self, app: app)
         repos = ReposModel(room: self)
+        tools = ToolsModel(room: self)
     }
 
     // MARK: 파생 값
@@ -257,6 +264,7 @@ final class RoomModel {
             for (k, v) in o { if let id = Int(k) { memberStatus[id] = Self.memberStatus(v) } }
         }
         myModel = (data["myModel"]?["model"]?.string ?? "", data["myModel"]?["effort"]?.string ?? "")
+        myPermission = data["myPermission"]?.string ?? ComposerText.defaultPermission
         loaded = true
         // 읽는 동안 도착한 알림을 순서대로 반영(이미 더 새로운 상태로 읽혔으면 되돌리지 않는다)
         let pending = buffer
@@ -396,10 +404,20 @@ final class RoomModel {
         stick = true
     }
 
-    /// 내 모델·노력 선택을 이 맥에 저장한다(빈 값 = 방 기본)
+    /// 내 모델·노력 선택을 이 맥에 저장한다(빈 값 = 방 설정대로)
     func saveMyModel(model: String, effort: String) {
         myModel = (model, effort)
         Task { _ = try? await app.call("setRoomModel", .object(["roomId": .number(Double(roomId)), "model": .string(model), "effort": .string(effort)])) }
+    }
+
+    /// 내 권한 모드를 이 맥에 저장한다(이 방, 내 요청에만 적용)
+    func savePermission(_ mode: String) {
+        let before = myPermission
+        myPermission = mode
+        Task {
+            do { _ = try await app.call("setRoomPermission", .object(["roomId": .number(Double(roomId)), "mode": .string(mode)])) }
+            catch { myPermission = before }
+        }
     }
 
     // MARK: 요청 중단·다시 보내기
@@ -434,6 +452,7 @@ final class RoomModel {
         }
         var out: [ChatItem] = []
         var lastHuman: Int?
+        var bgPerRequest: [[BackgroundTask]] = []
         for m in messages {
             switch m.kind {
             case "chat":
@@ -442,6 +461,7 @@ final class RoomModel {
             case "claude_request":
                 out.append(.request(m, continuing: m.userId != nil && m.userId == lastHuman))
                 lastHuman = m.userId
+                bgPerRequest.append(BackgroundTasks.build((events[m.id] ?? []).flatMap(\.run), requestRunning: m.status == "running"))
                 if let block = claudeItem(m, events[m.id] ?? []) { out.append(block); lastHuman = nil }
             case "notice":
                 out.append(.notice(m))
@@ -451,6 +471,8 @@ final class RoomModel {
             }
         }
         items = out
+        let bg = BackgroundTasks.visible(perRequest: bgPerRequest)
+        if bg != background { background = bg }
         if follow { version += 1 }
     }
 

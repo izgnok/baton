@@ -1,7 +1,7 @@
 import SwiftUI
 import AppKit
 
-/// 멤버 탭: 초대 코드 · 멤버 목록(맨 아래 방 나가기) · 방 기본 모델·노력 · 방 설정(방장)
+/// 멤버 탭: 초대 코드 · 멤버 목록(맨 아래 방 나가기) · 모델·노력 · 방 설정(방장)
 struct MembersPanel: View {
     let model: RoomModel
     @Local private var sheet: MemberSheet?
@@ -122,15 +122,16 @@ struct MembersPanel: View {
         }
     }
 
-    // MARK: 방 기본 모델·노력
+    // MARK: 방 설정 모델·노력
 
     private var defaultsCard: some View {
         let dM = model.defaultModel
         let dE = model.defaultEffort
         return VStack(alignment: .leading, spacing: 8) {
-            Text("방 기본 모델·노력").typo(.uiStrong).foregroundStyle(Theme.text)
+            Text("모델·노력").typo(.uiStrong).foregroundStyle(Theme.text)
+            Text("모두 이 설정으로 시작해요 · 입력창에서 나만 바꿀 수 있어요").typo(.caption).foregroundStyle(Theme.sub)
+                .lineLimit(2).fixedSize(horizontal: false, vertical: true)
             if model.isOwner {
-                Text("각자 입력창에서 바꿀 수 있어요").typo(.caption).foregroundStyle(Theme.sub).lineLimit(1)
                 HStack(spacing: 8) {
                     Text("모델").typo(.caption).foregroundStyle(Theme.sub).frame(width: 28, alignment: .leading)
                     PickMenu(
@@ -157,7 +158,7 @@ struct MembersPanel: View {
 
     private func save(_ patch: [String: JSON]) {
         Task {
-            if (try? await model.req("setRoomSettings", patch)) != nil { model.app.toast("방 기본을 바꿨어요") }
+            if (try? await model.req("setRoomSettings", patch)) != nil { model.app.toast("모델·노력을 바꿨어요") }
         }
     }
 

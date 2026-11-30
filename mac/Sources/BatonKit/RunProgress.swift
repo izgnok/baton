@@ -10,6 +10,12 @@ public struct RunEvent: Equatable, Sendable {
         case toolResult(toolUseId: String, asyncLaunch: Bool)
         /// system/task_notification(서브에이전트 끝남)
         case taskDone(toolUseId: String)
+        /// system/task_started: Claude 가 백그라운드로 돌린 셸·서브에이전트 시작(id 는 task_id)
+        case bgStart(id: String, name: String, agent: Bool)
+        /// task_updated(끝난 상태)·task_notification: 그 작업이 끝났다
+        case bgEnd(id: String)
+        /// background_tasks_changed: 지금 돌고 있는 작업 전체(id·이름·서브에이전트 여부)
+        case bgList([BackgroundTask.Item])
     }
 
     /// 화면 조각 key 와 같은 "<메시지 id>:<블록 번호>"
@@ -50,8 +56,29 @@ public struct RunEvent: Equatable, Sendable {
                 return make(i, .toolResult(toolUseId: uid, asyncLaunch: text.hasPrefix("Async agent launched")))
             }
         case "system":
-            guard ev["subtype"]?.string == "task_notification", let uid = ev["tool_use_id"]?.string else { return [] }
-            return [make(0, .taskDone(toolUseId: uid))]
+            let id = ev["task_id"]?.string ?? ""
+            switch ev["subtype"]?.string {
+            case "task_notification":
+                var out: [RunEvent] = []
+                if let uid = ev["tool_use_id"]?.string { out.append(make(0, .taskDone(toolUseId: uid))) }
+                if !id.isEmpty { out.append(make(1, .bgEnd(id: id))) }
+                return out
+            case "task_started":
+                // 서브에이전트가 앞에서 기다리며 쓰는 셸(is_backgrounded false·owned_by_subagent)은 작업 칸에 올리지 않는다
+                guard !id.isEmpty, ev["is_backgrounded"]?.bool != false, ev["owned_by_subagent"]?.bool != true else { return [] }
+                return [make(0, .bgStart(id: id, name: ev["description"]?.string ?? "", agent: ev["task_type"]?.string == "local_agent"))]
+            case "task_updated":
+                guard !id.isEmpty, let st = ev["patch"]?["status"]?.string, st != "running", st != "pending" else { return [] }
+                return [make(0, .bgEnd(id: id))]
+            case "background_tasks_changed":
+                let items = (ev["tasks"]?.array ?? []).compactMap { t -> BackgroundTask.Item? in
+                    guard let tid = t["task_id"]?.string else { return nil }
+                    return BackgroundTask.Item(id: tid, name: t["description"]?.string ?? "", agent: t["task_type"]?.string == "local_agent")
+                }
+                return [make(0, .bgList(items))]
+            default:
+                return []
+            }
         default:
             return []
         }

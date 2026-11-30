@@ -32,7 +32,7 @@ Claude 실행 사용량은 메시지를 보낸 사람의 계정에서 나간다.
 | 12 | (폐기 → 결정 24) `@claude` 실행 때 직전 Claude 실행 이후의 사람 채팅을 같이 넘긴다 |
 | 13 | 데스크톱 앱(Electron)으로 만든다 |
 | 14 | 화면은 토스 앱 같은 분위기로 만든다(7장) |
-| 15 | 앱이 실행하는 claude 는 항상 `--permission-mode default` 로 돌린다. 각자 허용 목록에 없는 일은 보낸 사람 화면에 승인 창이 뜬다. 방 대화(다른 사람이 쓴 글)가 프롬프트에 들어가기 때문이다 (2026-11-26) |
+| 15 | 앱이 실행하는 claude 는 항상 `--permission-mode default` 로 돌린다. 각자 허용 목록에 없는 일은 보낸 사람 화면에 승인 창이 뜬다. 방 대화(다른 사람이 쓴 글)가 프롬프트에 들어가기 때문이다 (2026-11-26). (2026-11-30) 입력창에서 고르도록 바뀜 — 기본 auto |
 | 16 | Claude 는 방 브랜치가 `main`·`master`·`develop`·`production`·`release/*`·`hotfix/*` 면 push 하지 않는다(안내문으로 지시) (2026-11-26) |
 | 17 | Claude 가 커밋할 때 메시지: 브랜치에 이슈 키가 있으면 `[키] feat|fix|refactor: 요약`, 없으면 `feat: 요약`. 로컬 설정·비밀값 파일(`application-local.yml`, `.env`, 키 파일 등)은 커밋하지 않는다. push 는 `git push origin HEAD:refs/heads/<방 브랜치>` (안내문으로 지시) (2026-11-26) |
 | 18 | push 가 거절되면 Claude 가 받아서 rebase 후 다시 push. 충돌이면 멈추고 사람에게 알린다 (2026-11-26) |
