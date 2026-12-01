@@ -4,13 +4,17 @@ import { MSG } from '@baton/shared/protocol.js';
 import { userByToken } from './auth.js';
 import * as R from './rooms.js';
 import { createQueue } from './queue.js';
-import { contextFromTranscript } from './context.js';
+import { contextFromTail } from './context.js';
 
 const CODE = /^[A-Z][A-Z0-9_]*$/;
 const SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const bad = () => new Error('INVALID_INPUT');
 const CONTROL_TIMEOUT_MS = 15000;
 const PING_INTERVAL_MS = 30000;
+const AUTH_TIMEOUT_MS = 10000; // 연결 뒤 이 시간 안에 AUTH 가 없으면 끊는다
+const MAX_PREAUTH_BYTES = 8 * 1024; // 인증 전에는 이보다 큰 메시지를 파싱하지 않고 끊는다
+// 인증 전 소켓으로 받은 바이트 상한. 메시지 크기 검사는 다 받은 뒤라 큰 메시지를 메모리에 모으는 것까지는 못 막으므로 받는 중에 끊는다(1009 대신 바로 끊김)
+const MAX_PREAUTH_SOCKET_BYTES = 64 * 1024;
 const APPROVAL_STATES = new Set(['pending', 'resolved']);
 const MAX_TOOL_NAME = 200;
 
@@ -31,9 +35,9 @@ function names(v) {
  * 웹소켓 연결과 메시지 라우팅. 대기열도 여기서 만든다
  * @param {import('node:http').Server} server
  * @param {{db: import('node:sqlite').DatabaseSync, files: ReturnType<typeof import('./files.js').createFileStore>,
- *   controlTimeoutMs?: number, pingIntervalMs?: number}} deps
+ *   controlTimeoutMs?: number, pingIntervalMs?: number, authTimeoutMs?: number}} deps
  */
-export function attachWs(server, { db, files, controlTimeoutMs = CONTROL_TIMEOUT_MS, pingIntervalMs = PING_INTERVAL_MS }) {
+export function attachWs(server, { db, files, controlTimeoutMs = CONTROL_TIMEOUT_MS, pingIntervalMs = PING_INTERVAL_MS, authTimeoutMs = AUTH_TIMEOUT_MS }) {
   const wss = new WebSocketServer({ server, path: '/ws', maxPayload: 50 * 1024 * 1024 });
   wss.on('error', (e) => console.error('ws 서버 오류', e)); // 핸들러가 없으면 http 서버 오류가 프로세스를 죽인다
   const runConns = new Map(); // requestId → 그 요청의 RUN_START 를 받은 연결. 제어·끼워 넣기는 이 연결에만 보낸다
@@ -109,7 +113,7 @@ export function attachWs(server, { db, files, controlTimeoutMs = CONTROL_TIMEOUT
   // 방 컨텍스트 크기(대화 원본 마지막 답 기준). 대화 원본을 쓸 때만 다시 계산한다
   const contexts = new Map(); // roomId → {tokens, model}|null
   const contextOf = (roomId) => {
-    if (!contexts.has(roomId)) contexts.set(roomId, contextFromTranscript(files.readTranscript(roomId)));
+    if (!contexts.has(roomId)) contexts.set(roomId, contextFromTail((n) => files.readTranscriptTail(roomId, n)));
     return contexts.get(roomId);
   };
   const stateOf = (userId, roomId) => ({ ...R.getRoomState(db, userId, roomId), context: contextOf(roomId) });
@@ -186,16 +190,18 @@ export function attachWs(server, { db, files, controlTimeoutMs = CONTROL_TIMEOUT
       roomsChanged();
       return room;
     },
-    [MSG.ROOM_FORK]: (u, m) => {
+    [MSG.ROOM_FORK]: async (u, m) => {
       const from = Number(m.roomId);
-      const room = R.forkRoom(db, u, from, {
+      const room = await R.forkRoom(db, u, from, {
         name: m.name,
-        copyFiles: (id, repoMap) => {
-          try {
-            files.copyRoom(from, id);
-            for (const [oldRepo, newRepo] of repoMap) files.copyParts(from, oldRepo, id, newRepo);
-          } catch (e) { files.removeRoom(id); throw e; } // 반쯤 복사된 폴더를 남기지 않는다
+        copyFiles: async (id, repoMap) => {
+          await files.copyRoom(from, id);
+          for (const [oldRepo, newRepo] of repoMap) {
+            files.removeParts(id, newRepo); // 다시 복사할 때 그 사이 원래 방에서 지워진 조각이 남지 않게
+            await files.copyParts(from, oldRepo, id, newRepo);
+          }
         },
+        removeFiles: (id) => files.removeRoom(id), // 실패하면 반쯤 복사된 폴더를 남기지 않는다
       });
       roomsChanged();
       return room;
@@ -242,16 +248,20 @@ export function attachWs(server, { db, files, controlTimeoutMs = CONTROL_TIMEOUT
       broadcastState(room.id);
       return room;
     },
-    [MSG.ROOM_DELETE]: (u, m) => {
+    [MSG.ROOM_DELETE]: async (u, m) => {
       const roomId = Number(m.roomId);
       const members = memberIds(roomId);
       const wasPublic = isPublic(roomId);
-      R.deleteRoom(db, u, roomId);
-      memberStatus.delete(roomId);
-      contexts.delete(roomId);
-      files.removeRoom(roomId);
-      members.forEach((id) => sendUser(id, { type: MSG.ROOM_DELETE, roomId }));
-      if (wasPublic) roomsChanged();
+      await R.deleteRoom(db, u, roomId, {
+        // 방이 안 보이게 된 직후 멤버에게 알린다(메시지·폴더 삭제는 이어서 나눠 한다)
+        afterHidden: () => {
+          memberStatus.delete(roomId);
+          contexts.delete(roomId);
+          members.forEach((id) => sendUser(id, { type: MSG.ROOM_DELETE, roomId }));
+          if (wasPublic) roomsChanged();
+        },
+      });
+      await files.removeRoom(roomId);
     },
     // 실행 중 Claude 의 방 도구. 멤버 누구든 그 요청의 요청자면 된다(방은 그 요청의 방)
     [MSG.ROOM_REPO_SET]: (u, m) => {
@@ -376,9 +386,16 @@ export function attachWs(server, { db, files, controlTimeoutMs = CONTROL_TIMEOUT
   }, pingIntervalMs);
   pinger.unref();
 
-  wss.on('connection', (ws) => {
+  wss.on('connection', (ws, req) => {
     ws.userId = null;
     ws.isAlive = true;
+    let preauthBytes = 0;
+    const countPreauth = (d) => { if ((preauthBytes += d.length) > MAX_PREAUTH_SOCKET_BYTES) ws.terminate(); };
+    req.socket.on('data', countPreauth);
+    // 인증하지 않고 붙어만 있는 연결을 끊는다(ping/pong 만으로는 계속 유지된다)
+    const authTimer = setTimeout(() => ws.userId === null && ws.terminate(), authTimeoutMs);
+    authTimer.unref?.();
+    ws.on('close', () => clearTimeout(authTimer));
     ws.on('pong', () => { ws.isAlive = true; });
     // 잘못된 프레임(UTF-8 오류·크기 초과 등)이 오면 ws 가 error 를 낸다. 핸들러가 없으면 프로세스가 죽는다
     ws.on('error', (e) => {
@@ -387,6 +404,7 @@ export function attachWs(server, { db, files, controlTimeoutMs = CONTROL_TIMEOUT
     });
     ws.on('message', (raw) => {
       let m;
+      if (ws.userId === null && raw.length > MAX_PREAUTH_BYTES) return ws.close(1009, 'TOO_BIG'); // 인증 전 큰 메시지는 파싱하지 않는다
       try {
         m = JSON.parse(raw.toString());
         if (!m || typeof m.type !== 'string') throw bad();
@@ -401,6 +419,7 @@ export function attachWs(server, { db, files, controlTimeoutMs = CONTROL_TIMEOUT
           return ws.close();
         }
         ws.userId = user.id;
+        req.socket.off('data', countPreauth);
         conns.set(user.id, [...(conns.get(user.id) ?? []), ws]);
         return reply(true, { data: { user } });
       }

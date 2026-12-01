@@ -69,6 +69,13 @@ CREATE TABLE IF NOT EXISTS messages (
   queued_at INTEGER,
   created_at INTEGER NOT NULL
 );
+-- 공유 파일 sha256 캐시(경로·크기·수정 시각이 그대로면 서버를 다시 켠 뒤에도 다시 읽지 않는다)
+CREATE TABLE IF NOT EXISTS file_hashes (
+  path TEXT PRIMARY KEY,
+  size INTEGER NOT NULL,
+  mtime_ms REAL NOT NULL,
+  sha256 TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS room_categories (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -117,6 +124,7 @@ export function openDb(path) {
   db.exec('UPDATE room_repos SET origin_branch = base_branch WHERE origin_branch IS NULL');
   // 방 대화 조회·방 목록의 마지막 활동·방별 대기열 조회용. (room_id, created_at) 은 id 순 페이지 조회를 느리게 만들어 쓰지 않는다
   db.exec(`CREATE INDEX IF NOT EXISTS messages_room_id ON messages (room_id, id);
-    CREATE INDEX IF NOT EXISTS messages_requests ON messages (room_id, status) WHERE kind = 'claude_request';`);
+    CREATE INDEX IF NOT EXISTS messages_requests ON messages (room_id, status) WHERE kind = 'claude_request';
+    CREATE INDEX IF NOT EXISTS messages_request_id ON messages (request_id) WHERE request_id IS NOT NULL;`); // 마지막: [다시 보내기]가 옛 이벤트를 request_id 로 찾는다
   return db;
 }

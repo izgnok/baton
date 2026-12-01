@@ -63,7 +63,15 @@ export function createHttpHandler({ db, files, commit = null, onSharedChanged = 
     return user;
   }
 
-  function roomFile(req, res, url, m) {
+  // 파일 스트림을 content-length 와 함께 보낸다. 받는 쪽이 끊으면 파일도 닫는다
+  function pipeFile(res, { size, stream }, type) {
+    res.writeHead(200, { 'content-type': type, 'content-length': size });
+    stream.on('error', () => res.destroy());
+    res.on('close', () => stream.destroy());
+    stream.pipe(res);
+  }
+
+  async function roomFile(req, res, url, m) {
     const roomId = Number(m[1]);
     if (!memberOf(req, res, roomId)) return;
     try {
@@ -73,19 +81,14 @@ export function createHttpHandler({ db, files, commit = null, onSharedChanged = 
         if (m[4] === undefined) return send(res, 200, { parts: listCodeParts(db, repoId) });
         const part = db.prepare('SELECT 1 FROM code_parts WHERE repo_id = ? AND seq = ?').get(repoId, Number(m[4])) && files.openPart(roomId, repoId, m[4]);
         if (!part) return fail(res, 404, 'NOT_FOUND');
-        res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-length': part.size });
-        part.stream.on('error', () => res.destroy());
-        return void part.stream.pipe(res);
+        return pipeFile(res, part, 'application/octet-stream');
       }
-      if (m[2] === 'transcript') {
-        const t = files.readTranscript(roomId);
-        return t === null ? (res.writeHead(204), res.end()) : send(res, 200, t, 'text/plain; charset=utf-8');
+      if (m[2] === 'transcript') { // 대화 원본: 문자열로 읽지 않고 스트림으로 흘린다(같은 바디)
+        const t = files.openTranscript(roomId);
+        return t === null ? (res.writeHead(204), res.end()) : pipeFile(res, t, 'text/plain; charset=utf-8');
       }
-      if (m[2] === 'shared-manifest') return send(res, 200, files.manifest(roomId));
-      const f = files.openShared(roomId, url.searchParams.get('path')); // 공유 파일: 바이트 스트림
-      res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-length': f.size });
-      f.stream.on('error', () => res.destroy());
-      return void f.stream.pipe(res);
+      if (m[2] === 'shared-manifest') return send(res, 200, await files.manifest(roomId));
+      return pipeFile(res, files.openShared(roomId, url.searchParams.get('path')), 'application/octet-stream'); // 공유 파일: 바이트 스트림
     } catch (e) {
       return fail(res, e.message === 'BAD_PATH' ? 400 : e.message === 'NOT_FOUND' ? 404 : 500,
         e.message === 'BAD_PATH' || e.message === 'NOT_FOUND' ? e.message : 'INTERNAL');
@@ -158,7 +161,7 @@ export function createHttpHandler({ db, files, commit = null, onSharedChanged = 
     const su = /^\/rooms\/(\d+)\/shared-upload$/.exec(url.pathname);
     if (req.method === 'PUT' && su) return void sharedUpload(req, res, url, su);
     const m = /^\/rooms\/(\d+)\/(?:(transcript|shared-manifest|shared)|code\/(\d+)(?:\/(\d+))?)$/.exec(url.pathname);
-    if (req.method === 'GET' && m) return roomFile(req, res, url, m);
+    if (req.method === 'GET' && m) return void roomFile(req, res, url, m);
     return fail(res, 404, 'NOT_FOUND');
   };
 }

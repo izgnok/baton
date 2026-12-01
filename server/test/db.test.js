@@ -28,11 +28,11 @@ test('옛 DB(인덱스 없음)를 열면 인덱스를 만들고, 다시 열어�
     const file = path.join(dir, 'rooms.db');
     openDb(file).close();
     const old = openDb(file);
-    old.exec('DROP INDEX messages_room_id; DROP INDEX messages_requests');
+    old.exec('DROP INDEX messages_room_id; DROP INDEX messages_requests; DROP INDEX messages_request_id');
     old.close();
     const db = openDb(file);
     const names = db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name LIKE 'messages_%'").all().map((r) => r.name).sort();
-    assert.deepEqual(names, ['messages_requests', 'messages_room_id']);
+    assert.deepEqual(names, ['messages_request_id', 'messages_requests', 'messages_room_id']);
     db.close();
     openDb(file).close();
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }

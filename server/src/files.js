@@ -3,7 +3,7 @@ import path from 'node:path';
 import { randomBytes, createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { safeJoin } from '@baton/shared/paths.js';
-import { listFiles, hashFile, rememberHash } from '@baton/shared/manifest.js';
+import { hashFile, rememberHash } from '@baton/shared/manifest.js';
 
 /** 코드 묶음 상한(2GB). createFileStore 의 maxBundle 로 바꿀 수 있다 */
 export const MAX_BUNDLE = 2 * 1024 ** 3;
@@ -17,6 +17,7 @@ const UPLOAD_PREFIX = '.upload-';
 const TRANSCRIPT_UPLOAD_PREFIX = `${UPLOAD_PREFIX}transcript-`; // 같은 폴더·같은 정리 규칙(.upload-), 묶음 업로드 id 와는 섞이지 않는다
 const TMP_NAME = /^\.tmp-[0-9a-f]{12}$/;
 const UPLOAD_MAX_AGE = 60 * 60 * 1000;
+const TRASH_PREFIX = '.trash-'; // 지우는 중인 방 폴더(rooms/ 바로 아래). 서버가 지우다 죽으면 다음 시작 때 지운다
 
 const tmpName = () => `.tmp-${randomBytes(6).toString('hex')}`;
 
@@ -55,6 +56,76 @@ function purgeTmp(dir) {
   }
 }
 
+// 공유 파일 sha 캐시(경로 → {size, mtimeMs, sha256}). 메모리 + db 가 있으면 DB 에도 저장해 서버를 다시 켜도 남는다.
+// 크기·수정 시각이 같을 때만 쓴다(어긋나면 다시 계산). Map 처럼 get/set 을 갖춰 shared/manifest.js 의 hashFile 에도 그대로 넘긴다
+function createHashCache(db) {
+  const mem = new Map();
+  const sel = db?.prepare('SELECT size, mtime_ms, sha256 FROM file_hashes WHERE path = ?');
+  const put = db?.prepare('INSERT OR REPLACE INTO file_hashes (path, size, mtime_ms, sha256) VALUES (?, ?, ?, ?)');
+  return {
+    get(file) {
+      let v = mem.get(file);
+      if (!v && sel) {
+        const r = sel.get(file);
+        if (r) mem.set(file, v = { size: r.size, mtimeMs: r.mtime_ms, sha256: r.sha256 });
+      }
+      return v;
+    },
+    set(file, v) {
+      mem.set(file, v);
+      put?.run(file, v.size, v.mtimeMs, v.sha256);
+    },
+    /** prefix(폴더 경로 + 구분자) 아래 항목을 모두 잊는다 */
+    dropUnder(prefix) {
+      for (const k of mem.keys()) if (k.startsWith(prefix)) mem.delete(k);
+      db?.prepare('DELETE FROM file_hashes WHERE substr(path, 1, ?) = ?').run(prefix.length, prefix);
+    },
+  };
+}
+
+// 서버를 멈추지 않는 sha256: 스트림으로 읽는다. 같은 파일(크기·시각 같음)을 동시에 부르면 한 번만 읽는다
+function createAsyncHasher(cache) {
+  const inflight = new Map();
+  return async function hash(file) {
+    const st = await fs.promises.stat(file); // 읽기 전 시각으로 캐시한다. 읽는 중 바뀌었으면 다음 호출에서 어긋나 다시 계산된다
+    const hit = cache.get(file);
+    if (hit && hit.size === st.size && hit.mtimeMs === st.mtimeMs) return hit.sha256;
+    const key = `${file}\0${st.size}\0${st.mtimeMs}`;
+    if (!inflight.has(key)) {
+      inflight.set(key, (async () => {
+        const h = createHash('sha256');
+        for await (const chunk of fs.createReadStream(file)) h.update(chunk);
+        const sha256 = h.digest('hex');
+        cache.set(file, { size: st.size, mtimeMs: st.mtimeMs, sha256 });
+        return sha256;
+      })().finally(() => inflight.delete(key)));
+    }
+    return inflight.get(key);
+  };
+}
+
+/** shared/manifest.js 의 listFiles 와 같은 결과(심볼릭 링크·.tmp- 제외, path 오름차순)를 비동기로 만든다. 읽는 사이 지워진 파일은 뺀다 */
+async function listFilesAsync(dir, hash) {
+  const found = [];
+  const walk = async (d, prefix) => {
+    let ents;
+    try { ents = await fs.promises.readdir(d, { withFileTypes: true }); } catch (e) { if (e.code === 'ENOENT' || e.code === 'ENOTDIR') return; throw e; }
+    for (const e of ents) {
+      if (e.name.startsWith('.tmp-')) continue;
+      const rel = prefix ? `${prefix}/${e.name}` : e.name;
+      if (e.isDirectory()) await walk(path.join(d, e.name), rel);
+      else if (e.isFile()) found.push({ path: rel, file: path.join(d, e.name) });
+    }
+  };
+  await walk(dir, '');
+  const out = [];
+  for (let i = 0; i < found.length; i += 8) { // 8개씩 묶어 동시에(큰 파일이 많아도 디스크를 한꺼번에 읽지 않는다)
+    const sums = await Promise.all(found.slice(i, i + 8).map((f) => hash(f.file).catch((e) => { if (e.code === 'ENOENT') return null; throw e; })));
+    sums.forEach((sha256, j) => { if (sha256 !== null) out.push({ path: found[i + j].path, sha256 }); });
+  }
+  return out.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+}
+
 /**
  * 업로드 본문(스트림)을 메모리에 모으지 않고 file 로 저장한다. 상한을 넘으면 tooBig, checkHead(앞 32바이트)가 거짓이면 INVALID_INPUT,
  * 어느 경우든(끊김 포함) 임시 파일은 지운다. 읽는 쪽(for await)이 throw 하면 요청 소켓이 끊겨 413 을 못 보내므로 직접 읽는다
@@ -87,11 +158,11 @@ async function receiveUpload(file, stream, { max, tooBig, checkHead }) {
 /**
  * 대화 원본·공유 파일·코드 묶음 저장소. 업로드(receiveBundle·receiveTranscript·receiveShared)만 비동기
  * @param {string} dataDir
- * @param {{maxBundle?: number, maxShared?: number, maxTranscript?: number}} [opts]
+ * @param {{maxBundle?: number, maxShared?: number, maxTranscript?: number, db?: import('node:sqlite').DatabaseSync}} [opts] db: 공유 파일 sha 를 서버를 다시 켜도 남기려면
  */
-export function createFileStore(dataDir, { maxBundle = MAX_BUNDLE, maxShared = MAX_SHARED, maxTranscript = MAX_TRANSCRIPT } = {}) {
-  // 공유 파일 sha 캐시(경로 → {size, mtimeMs, sha256}). 크기·수정 시각이 같으면 다시 읽지 않는다
-  const hashCache = new Map();
+export function createFileStore(dataDir, { maxBundle = MAX_BUNDLE, maxShared = MAX_SHARED, maxTranscript = MAX_TRANSCRIPT, db } = {}) {
+  const hashCache = createHashCache(db);
+  const hashAsync = createAsyncHasher(hashCache);
   const roomDir = (roomId) => {
     if (!/^\d+$/.test(String(roomId))) throw new Error('BAD_PATH');
     return path.join(dataDir, 'rooms', String(roomId));
@@ -122,6 +193,16 @@ export function createFileStore(dataDir, { maxBundle = MAX_BUNDLE, maxShared = M
     try { return hashFile(file, hashCache); } catch (e) { if (e.code !== 'ENOENT' && e.code !== 'EISDIR') throw e; return null; }
   };
 
+  // 파일이 그대로인지 비교할 값(inode·크기·나노초 수정 시각, 없으면 null). 교체(rename)·삭제·덮어쓰기 모두 바뀐다
+  const stamp = (file) => {
+    try { const s = fs.statSync(file, { bigint: true }); return `${s.ino}:${s.size}:${s.mtimeNs}`; } catch (e) { if (e.code === 'ENOENT' || e.code === 'ENOTDIR') return null; throw e; }
+  };
+
+  // currentSha 의 비동기판(업로드가 끝난 뒤 큰 기존 파일을 동기로 읽지 않게)
+  const currentShaAsync = async (file) => {
+    try { return await hashAsync(file); } catch (e) { if (e.code !== 'ENOENT' && e.code !== 'EISDIR') throw e; return null; }
+  };
+
   return {
     maxBundle,
     maxShared,
@@ -133,6 +214,38 @@ export function createFileStore(dataDir, { maxBundle = MAX_BUNDLE, maxShared = M
       } catch (e) {
         if (e.code === 'ENOENT') return null;
         throw e;
+      }
+    },
+
+    /** 대화 원본을 스트림으로 연다(받기 HTTP 용). 없으면 null. 파일을 먼저 열어 크기를 재므로 그 사이 교체돼도 크기와 내용이 맞는다 */
+    openTranscript(roomId) {
+      let fd;
+      try { fd = fs.openSync(transcriptFile(roomId), 'r'); } catch (e) { if (e.code === 'ENOENT') return null; throw e; }
+      try { return { size: fs.fstatSync(fd).size, stream: fs.createReadStream(null, { fd }) }; } catch (e) { fs.closeSync(fd); throw e; }
+    },
+
+    /**
+     * 대화 원본의 끝 bytes 바이트만 읽는다. 앞이 잘렸으면 줄 경계가 아닌 첫 줄을 버린다. 원본이 없으면 null
+     * @returns {{text: string, whole: boolean}|null} whole: 파일 전체를 읽었다
+     */
+    readTranscriptTail(roomId, bytes) {
+      let fd;
+      try { fd = fs.openSync(transcriptFile(roomId), 'r'); } catch (e) { if (e.code === 'ENOENT') return null; throw e; }
+      try {
+        const size = fs.fstatSync(fd).size;
+        const start = Math.max(0, size - bytes);
+        let buf = Buffer.alloc(size - start);
+        let got = 0;
+        while (got < buf.length) {
+          const n = fs.readSync(fd, buf, got, buf.length - got, start + got);
+          if (n === 0) break;
+          got += n;
+        }
+        buf = buf.subarray(0, got);
+        if (start > 0) buf = buf.subarray(buf.indexOf(10) + 1 || buf.length);
+        return { text: buf.toString('utf8'), whole: start === 0 };
+      } finally {
+        fs.closeSync(fd);
       }
     },
 
@@ -162,8 +275,9 @@ export function createFileStore(dataDir, { maxBundle = MAX_BUNDLE, maxShared = M
       return { uploadId, size };
     },
 
+    /** 방 공유 파일 목록과 sha256(경로 오름차순). sha 는 스트림으로 계산해 서버를 멈추지 않고, 크기·시각이 같으면 다시 읽지 않는다 */
     manifest(roomId) {
-      return listFiles(sharedDir(roomId), { cache: hashCache });
+      return listFilesAsync(sharedDir(roomId), hashAsync);
     },
 
     readShared(roomId, rel) {
@@ -248,7 +362,14 @@ export function createFileStore(dataDir, { maxBundle = MAX_BUNDLE, maxShared = M
         out.end();
         await once(out, 'close');
         const sha = hash.digest('hex');
-        const cur = currentSha(target);
+        // sha 를 읽는 사이(await) 다른 업로드·applyShared·putShared 가 파일을 바꿨으면 다시 읽는다. 확인 뒤 rename 까지는 await 가 없어 끼어들 수 없다
+        let cur;
+        for (let st = stamp(target); ; ) {
+          cur = await currentShaAsync(target);
+          const now = stamp(target);
+          if (now === st) break;
+          st = now;
+        }
         if (cur === sha) { fs.rmSync(tmp, { force: true }); return { applied: false, conflict: false }; }
         if (!force && cur !== baseSha) { fs.rmSync(tmp, { force: true }); return { applied: false, conflict: true }; }
         fs.renameSync(tmp, target);
@@ -274,18 +395,19 @@ export function createFileStore(dataDir, { maxBundle = MAX_BUNDLE, maxShared = M
       for (const n of partNames(roomId, repoId)) fs.rmSync(path.join(codeDir(roomId), n), { force: true });
     },
 
-    /** 레포의 조각 파일을 다른 방·다른 레포 id 로 복사한다(없으면 건너뜀) */
-    copyParts(fromRoom, fromRepo, toRoom, toRepo) {
+    /** 레포의 조각 파일을 다른 방·다른 레포 id 로 복사한다(없으면 건너뜀). 조각은 클 수 있어 비동기 */
+    async copyParts(fromRoom, fromRepo, toRoom, toRepo) {
       for (const n of partNames(fromRoom, fromRepo)) {
         const seq = n.slice(`${fromRepo}-`.length, -'.bundle'.length);
         const to = partFile(toRoom, toRepo, seq);
-        fs.mkdirSync(path.dirname(to), { recursive: true });
+        await fs.promises.mkdir(path.dirname(to), { recursive: true });
         const tmp = path.join(path.dirname(to), tmpName());
         try {
-          fs.copyFileSync(path.join(codeDir(fromRoom), n), tmp);
-          fs.renameSync(tmp, to);
+          await fs.promises.copyFile(path.join(codeDir(fromRoom), n), tmp);
+          await fs.promises.rename(tmp, to);
         } catch (e) {
-          fs.rmSync(tmp, { force: true });
+          await fs.promises.rm(tmp, { force: true });
+          if (e.code === 'ENOENT' && !fs.existsSync(path.join(codeDir(fromRoom), n))) continue; // 그 사이 조각이 지워짐
           throw e;
         }
       }
@@ -331,9 +453,13 @@ export function createFileStore(dataDir, { maxBundle = MAX_BUNDLE, maxShared = M
       purgeUploads(codeDir(roomId), UPLOAD_MAX_AGE);
     },
 
-    /** 서버 시작 때: 모든 방 폴더의 .tmp-* 임시 파일(공유 파일·대화 원본·조각을 쓰다 끊긴 흔적) 삭제 */
+    /** 서버 시작 때: 모든 방 폴더의 .tmp-* 임시 파일(공유 파일·대화 원본·조각을 쓰다 끊긴 흔적)과 지우다 만 방 폴더(.trash-*) 삭제 */
     purgeAllTmp() {
-      purgeTmp(path.join(dataDir, 'rooms'));
+      const rooms = path.join(dataDir, 'rooms');
+      let names = [];
+      try { names = fs.readdirSync(rooms); } catch (e) { if (e.code !== 'ENOENT') throw e; }
+      for (const n of names) if (n.startsWith(TRASH_PREFIX)) fs.rmSync(path.join(rooms, n), { recursive: true, force: true });
+      purgeTmp(rooms);
     },
 
     /** 서버 시작 때: 모든 방의 임시 업로드 파일 삭제 */
@@ -343,19 +469,24 @@ export function createFileStore(dataDir, { maxBundle = MAX_BUNDLE, maxShared = M
       for (const r of rooms) purgeUploads(path.join(dataDir, 'rooms', r, 'code'), 0);
     },
 
-    /** 대화 원본과 공유 파일을 다른 방 폴더로 복사한다(없으면 건너뜀). code/ 는 레포 id 가 바뀌므로 복사하지 않는다 */
-    copyRoom(fromId, toId) {
-      if (!fs.existsSync(roomDir(fromId))) return;
-      fs.cpSync(roomDir(fromId), roomDir(toId), {
-        recursive: true, force: true, errorOnExist: false,
-        filter: (src) => src !== codeDir(fromId) && !TMP_NAME.test(path.basename(src)),
-      });
+    /** 대화 원본과 공유 파일을 다른 방 폴더로 복사한다(없으면 건너뜀). code/ 는 레포 id 가 바뀌므로 복사하지 않는다. 비동기 */
+    async copyRoom(fromId, toId) {
+      try {
+        await fs.promises.cp(roomDir(fromId), roomDir(toId), {
+          recursive: true, force: true, errorOnExist: false,
+          filter: (src) => src !== codeDir(fromId) && !TMP_NAME.test(path.basename(src)),
+        });
+      } catch (e) {
+        if (e.code !== 'ENOENT') throw e; // 원본 방 폴더가 없음(또는 복사 중 사라짐)
+      }
     },
 
-    removeRoom(roomId) {
-      const dir = sharedDir(roomId) + path.sep;
-      for (const k of hashCache.keys()) if (k.startsWith(dir)) hashCache.delete(k);
-      fs.rmSync(roomDir(roomId), { recursive: true, force: true });
+    /** 방 폴더를 지운다. 폴더 이름부터 바꿔 두고(그 순간 방 경로가 비므로 즉시) 안의 파일은 뒤에서 비동기로 지운다 */
+    async removeRoom(roomId) {
+      hashCache.dropUnder(sharedDir(roomId) + path.sep);
+      const trash = path.join(dataDir, 'rooms', `${TRASH_PREFIX}${roomId}-${randomBytes(4).toString('hex')}`);
+      try { fs.renameSync(roomDir(roomId), trash); } catch (e) { if (e.code === 'ENOENT') return; throw e; }
+      await fs.promises.rm(trash, { recursive: true, force: true });
     },
   };
 }

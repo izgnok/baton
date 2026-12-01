@@ -68,13 +68,13 @@ test('마지막 사람이 나가도 방 행은 남는다', () => {
   assert.equal(db.prepare('SELECT owner_id FROM rooms').get().owner_id, a);
 });
 
-test('방장 아닌 사람의 방 관리는 FORBIDDEN', () => {
+test('방장 아닌 사람의 방 관리는 FORBIDDEN', async () => {
   const { db, ids: [a, b] } = setup();
   const room = R.createRoom(db, a, { name: '방' });
   R.joinRoom(db, b, { inviteCode: room.inviteCode });
   assert.throws(() => R.renameRoom(db, b, room.id, { name: 'x' }), forbidden);
   assert.throws(() => R.regenerateInvite(db, b, room.id), forbidden);
-  assert.throws(() => R.deleteRoom(db, b, room.id), forbidden);
+  await assert.rejects(R.deleteRoom(db, b, room.id), forbidden);
 });
 
 test('멤버 아닌 사람의 getRoomState 는 FORBIDDEN', () => {
@@ -99,14 +99,14 @@ test('renameRoom', () => {
   assert.equal(R.renameRoom(db, a, room.id, { name: ' 새 이름 ' }).name, '새 이름');
 });
 
-test('deleteRoom 은 멤버·레포·메시지까지 지운다', () => {
+test('deleteRoom 은 멤버·레포·메시지까지 지운다', async () => {
   const { db, ids: [a, b] } = setup();
   const room = R.createRoom(db, a, { name: '방' });
   R.joinRoom(db, b, { inviteCode: room.inviteCode });
   R.setRepo(db, room.id, { name: 'r', remoteUrl: 'u', baseBranch: 'main' });
   db.prepare("INSERT INTO messages (room_id, user_id, kind, body, created_at) VALUES (?, ?, 'chat', 'hi', 0)")
     .run(room.id, a);
-  R.deleteRoom(db, a, room.id);
+  await R.deleteRoom(db, a, room.id);
   for (const t of ['rooms', 'room_members', 'room_repos', 'messages']) assert.equal(count(db, t), 0, t);
 });
 
@@ -195,7 +195,7 @@ test('옛 DB(is_public 칸 없음)를 열면 기존 방도 공개로 덧붙는�
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
-test('fork: 멤버만, 레포·멤버·기본값 복사, 방장=요청자, 안내 1건, 세션 있으면 fork_pending', () => {
+test('fork: 멤버만, 레포·멤버·기본값 복사, 방장=요청자, 안내 1건, 세션 있으면 fork_pending', async () => {
   const { db, ids: [a, b, c] } = setup();
   const room = R.createRoom(db, a, { name: '원래' });
   R.joinRoom(db, b, { inviteCode: room.inviteCode });
@@ -204,12 +204,12 @@ test('fork: 멤버만, 레포·멤버·기본값 복사, 방장=요청자, 안�
   db.prepare("UPDATE rooms SET claude_session_id = 'S1', transcript_version = 4 WHERE id = ?").run(room.id);
   db.prepare("INSERT INTO messages (room_id, user_id, kind, body, created_at) VALUES (?, ?, 'chat', '옛 채팅', 1)").run(room.id, a);
 
-  assert.throws(() => R.forkRoom(db, c, room.id, { name: 'x' }), forbidden);
-  assert.throws(() => R.forkRoom(db, b, 999, { name: 'x' }), { message: 'NOT_FOUND' });
-  assert.throws(() => R.forkRoom(db, b, room.id, { name: ' ' }), { message: 'INVALID_INPUT' });
+  await assert.rejects(R.forkRoom(db, c, room.id, { name: 'x' }), forbidden);
+  await assert.rejects(R.forkRoom(db, b, 999, { name: 'x' }), { message: 'NOT_FOUND' });
+  await assert.rejects(R.forkRoom(db, b, room.id, { name: ' ' }), { message: 'INVALID_INPUT' });
 
   const copied = [];
-  const f = R.forkRoom(db, b, room.id, { name: '갈래', copyFiles: (id) => copied.push(id) });
+  const f = await R.forkRoom(db, b, room.id, { name: '갈래', copyFiles: (id) => copied.push(id) });
   assert.deepEqual(copied, [f.id]);
   assert.notEqual(f.inviteCode, room.inviteCode);
   assert.deepEqual([f.ownerId, f.name, f.isPublic, f.defaultModel, f.defaultEffort], [b, '갈래', true, 'opus', 'high']);
@@ -228,7 +228,7 @@ test('fork: 멤버만, 레포·멤버·기본값 복사, 방장=요청자, 안�
   assert.equal(R.getRoomState(db, a, room.id).room.claudeSessionId, 'S1');
 });
 
-test('fork: 끝난 요청·답·끼워 넣은 글은 부모를 새 id 로 바꿔 복사하고, 끝나지 않은 요청과 그 딸린 글은 뺀다', () => {
+test('fork: 끝난 요청·답·끼워 넣은 글은 부모를 새 id 로 바꿔 복사하고, 끝나지 않은 요청과 그 딸린 글은 뺀다', async () => {
   const { db, ids: [a] } = setup(1);
   const room = R.createRoom(db, a, { name: '원래' });
   const ins = (kind, body, status, requestId) => Number(db.prepare(
@@ -243,7 +243,7 @@ test('fork: 끝난 요청·답·끼워 넣은 글은 부모를 새 id 로 바꿔
   ins('claude_request', '끼우는 중', 'injecting', run);
   ins('claude_request', '대기', 'queued', null);
 
-  const f = R.forkRoom(db, a, room.id, { name: '갈래' });
+  const f = await R.forkRoom(db, a, room.id, { name: '갈래' });
   const rows = db.prepare('SELECT id, body, status, request_id, error FROM messages WHERE room_id = ? ORDER BY id').all(f.id);
   assert.deepEqual(rows.map((m) => m.body), ['끝난 질문', '{"e":1}', '끼운 글', '실패', '원래 방에서 갈라졌어요']);
   const newDone = rows[0].id;
@@ -254,14 +254,16 @@ test('fork: 끝난 요청·답·끼워 넣은 글은 부모를 새 id 로 바꿔
   assert.equal(db.prepare('SELECT COUNT(*) AS c FROM messages WHERE room_id = ?').get(room.id).c, 8);
 });
 
-test('fork: 세션 없는 방은 fork_pending 0, 파일 복사가 실패하면 방도 안 남는다', () => {
+test('fork: 세션 없는 방은 fork_pending 0, 파일 복사가 실패하면 방도 안 남는다', async () => {
   const { db, ids: [a] } = setup(1);
   const room = R.createRoom(db, a, { name: '새 방' });
-  const f = R.forkRoom(db, a, room.id, { name: '갈래' });
+  const f = await R.forkRoom(db, a, room.id, { name: '갈래' });
   assert.equal(f.claudeSessionId, null);
   assert.equal(db.prepare('SELECT fork_pending FROM rooms WHERE id = ?').get(f.id).fork_pending, 0);
   const before = count(db, 'rooms');
-  assert.throws(() => R.forkRoom(db, a, room.id, { name: 'x', copyFiles: () => { throw new Error('DISK'); } }), { message: 'DISK' });
+  const msgs = count(db, 'messages');
+  await assert.rejects(R.forkRoom(db, a, room.id, { name: 'x', copyFiles: () => { throw new Error('DISK'); } }), { message: 'DISK' });
+  assert.equal(count(db, 'messages'), msgs);
   assert.equal(count(db, 'rooms'), before);
 });
 
@@ -384,7 +386,7 @@ test('checkCodeStates: 형식·올라온 파일 확인, 둘 다 null 이면 비�
   assert.deepEqual(R.checkPromoted([1, 2]), [1, 2]);
 });
 
-test('fork: 레포 브랜치 3개·코드 상태를 새 레포 id 로 복사하고 copyFiles 에 옛 id → 새 id 를 넘긴다', () => {
+test('fork: 레포 브랜치 3개·코드 상태를 새 레포 id 로 복사하고 copyFiles 에 옛 id → 새 id 를 넘긴다', async () => {
   const { db, ids: [a] } = setup(1);
   const room = R.createRoom(db, a, { name: '원래' });
   const one = R.setRepo(db, room.id, { remoteUrl: 'u1', baseBranch: 'develop', workBranch: 'feature/X' }).repo;
@@ -394,7 +396,7 @@ test('fork: 레포 브랜치 3개·코드 상태를 새 레포 id 로 복사하�
   db.prepare("INSERT INTO code_parts VALUES (?, 2, ?, ?, ?, 5, 6)").run(one.id, '8'.repeat(40), '2'.repeat(40), '1'.repeat(40));
   db.prepare('UPDATE room_repos SET origin_branch = ? WHERE id = ?').run('release/1', one.id);
   let map;
-  const f = R.forkRoom(db, a, room.id, { name: '갈래', copyFiles: (id, m) => { map = m; } });
+  const f = await R.forkRoom(db, a, room.id, { name: '갈래', copyFiles: (id, m) => { map = m; } });
   const repos = R.getRoomState(db, a, f.id).repos;
   assert.deepEqual([...map.keys()], [one.id, two.id]);
   assert.deepEqual([...map.values()], repos.map((r) => r.id));

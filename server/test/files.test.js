@@ -28,52 +28,52 @@ test('대화 원본 쓰기·읽기·덮어쓰기, 없으면 null, tmp 안 남음
   assert.deepEqual(fs.readdirSync(path.join(dir, 'rooms', '1')), ['transcript.jsonl']);
 });
 
-test('applyShared → manifest 정렬·sha256, 삭제 반영', () => {
+test('applyShared → manifest 정렬·sha256, 삭제 반영', async () => {
   const { store } = setup();
-  assert.deepEqual(store.manifest(1), []);
+  assert.deepEqual(await store.manifest(1), []);
   store.applyShared(1, [
     { path: 'outputs/메모.md', contentBase64: b64('한글 내용') },
     { path: 'memory/INDEX.md', contentBase64: b64('# 목차') },
   ]);
-  assert.deepEqual(store.manifest(1), [
+  assert.deepEqual(await store.manifest(1), [
     { path: 'memory/INDEX.md', sha256: sha('# 목차') },
     { path: 'outputs/메모.md', sha256: sha('한글 내용') },
   ]);
   assert.equal(store.readShared(1, 'outputs/메모.md').toString(), '한글 내용');
   store.applyShared(1, [{ path: 'memory/INDEX.md', contentBase64: null }, { path: 'nope.md', contentBase64: null }]);
-  assert.deepEqual(store.manifest(1).map((m) => m.path), ['outputs/메모.md']);
+  assert.deepEqual((await store.manifest(1)).map((m) => m.path), ['outputs/메모.md']);
 });
 
-test('나쁜 경로가 하나라도 있으면 아무것도 쓰지 않는다', () => {
+test('나쁜 경로가 하나라도 있으면 아무것도 쓰지 않는다', async () => {
   const { store } = setup();
   assert.throws(
     () => store.applyShared(1, [{ path: 'ok.md', contentBase64: b64('x') }, { path: '../evil', contentBase64: b64('y') }]),
     { message: 'BAD_PATH' },
   );
-  assert.deepEqual(store.manifest(1), []);
+  assert.deepEqual(await store.manifest(1), []);
 });
 
-test('심볼릭 링크와 .tmp- 파일은 manifest 에 나오지 않는다', () => {
+test('심볼릭 링크와 .tmp- 파일은 manifest 에 나오지 않는다', async () => {
   const { dir, store } = setup();
   store.applyShared(1, [{ path: 'a.md', contentBase64: b64('a') }]);
   const shared = path.join(dir, 'rooms', '1', 'shared');
   fs.symlinkSync(path.join(shared, 'a.md'), path.join(shared, 'link.md'));
   fs.symlinkSync(os.tmpdir(), path.join(shared, 'linkdir'));
   fs.writeFileSync(path.join(shared, '.tmp-abc'), 'x');
-  assert.deepEqual(store.manifest(1).map((m) => m.path), ['a.md']);
+  assert.deepEqual((await store.manifest(1)).map((m) => m.path), ['a.md']);
 });
 
-test('readShared 없는 파일은 NOT_FOUND, 나쁜 경로는 BAD_PATH, removeRoom', () => {
+test('readShared 없는 파일은 NOT_FOUND, 나쁜 경로는 BAD_PATH, removeRoom', async () => {
   const { dir, store } = setup();
   assert.throws(() => store.readShared(1, 'no.md'), { message: 'NOT_FOUND' });
   assert.throws(() => store.readShared(1, '../x'), { message: 'BAD_PATH' });
   store.writeTranscript(1, 'x');
-  store.removeRoom(1);
+  await store.removeRoom(1);
   assert.equal(fs.existsSync(path.join(dir, 'rooms', '1')), false);
-  store.removeRoom(1);
+  await store.removeRoom(1);
 });
 
-test('putShared: 기준이 같으면 반영, 누가 먼저 고쳤으면 충돌, 내용이 이미 같으면 그대로', () => {
+test('putShared: 기준이 같으면 반영, 누가 먼저 고쳤으면 충돌, 내용이 이미 같으면 그대로', async () => {
   const { store } = setup();
   const sha = (s) => createHash('sha256').update(s).digest('hex');
   store.applyShared(1, [{ path: 'a.md', contentBase64: b64('v1') }, { path: 'b.md', contentBase64: b64('b') }]);
@@ -89,6 +89,36 @@ test('putShared: 기준이 같으면 반영, 누가 먼저 고쳤으면 충돌, 
   assert.deepEqual(store.putShared(1, [{ path: 'a.md', baseSha: sha('v1'), contentBase64: b64('v2') }]), { applied: [], conflicts: [] });
   assert.deepEqual(store.putShared(1, [{ path: 'new.md', baseSha: sha('n'), contentBase64: null }]), { applied: ['new.md'], conflicts: [] });
   assert.throws(() => store.putShared(1, [{ path: '../x', baseSha: null, contentBase64: b64('x') }]), { message: 'BAD_PATH' });
+});
+
+test('receiveShared: 같은 기준으로 동시에 올리거나 sha 계산 중 applyShared 가 끼면 한쪽은 충돌(수정이 조용히 사라지지 않음)', async () => {
+  const { dir, store } = setup();
+  const file = path.join(dir, 'rooms/1/shared/a.bin');
+  const big = Buffer.alloc(4 * 1024 * 1024, 7); // 캐시 없는 기존 파일 → sha 를 비동기로 여러 번에 나눠 읽는다
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, big);
+  const base = sha(big);
+  const [a, b] = await Promise.all([
+    store.receiveShared(1, 'a.bin', base, Readable.from([Buffer.from('A')])),
+    store.receiveShared(1, 'a.bin', base, Readable.from([Buffer.from('B')])),
+  ]);
+  assert.deepEqual([a.applied, b.applied].sort(), [false, true]); // 어느 쪽이 먼저든 하나만 반영
+  assert.equal(a.conflict, !a.applied);
+  assert.equal(b.conflict, !b.applied);
+  assert.equal(fs.readFileSync(file).toString(), a.applied ? 'A' : 'B');
+
+  // sha 를 읽는 도중 Claude 결과(applyShared)가 같은 파일을 바꾼다
+  fs.writeFileSync(file, big);
+  const orig = fs.createReadStream;
+  fs.createReadStream = (...args) => {
+    const s = orig(...args);
+    if (args[0] === file) { fs.createReadStream = orig; s.once('data', () => store.applyShared(1, [{ path: 'a.bin', contentBase64: b64('claude') }])); }
+    return s;
+  };
+  try {
+    assert.deepEqual(await store.receiveShared(1, 'a.bin', base, Readable.from([Buffer.from('mine')])), { applied: false, conflict: true });
+  } finally { fs.createReadStream = orig; }
+  assert.equal(fs.readFileSync(file).toString(), 'claude');
 });
 
 const part = (dir, room, repo, seq) => path.join(dir, 'rooms', String(room), 'code', `${repo}-${seq}.bundle`);
@@ -113,8 +143,8 @@ test('조각: adoptUpload 로 seq 번째 조각이 되고 openPart 로 읽는다
   assert.equal(store.openPart(1, 5, 3), null);
   assert.deepEqual(fs.readdirSync(path.join(dir, 'rooms', '1', 'code')).sort(), ['5-1.bundle', '5-2.bundle', '55-1.bundle']);
 
-  store.copyParts(1, 5, 2, 9);
-  store.copyParts(1, 6, 2, 10); // 없는 레포
+  await store.copyParts(1, 5, 2, 9);
+  await store.copyParts(1, 6, 2, 10); // 없는 레포
   assert.deepEqual(fs.readdirSync(path.join(dir, 'rooms', '2', 'code')).sort(), ['9-1.bundle', '9-2.bundle']);
   assert.deepEqual(await read(2, 9, 1), [17, 'a']);
 
@@ -132,7 +162,7 @@ test('copyRoom 은 code/ 를 복사하지 않는다', async () => {
   store.writeTranscript(1, 't');
   store.applyShared(1, [{ path: 'a.md', contentBase64: b64('a') }]);
   await adopt(store, 1, 5, 1, 'x');
-  store.copyRoom(1, 2);
+  await store.copyRoom(1, 2);
   assert.equal(fs.existsSync(path.join(dir, 'rooms', '2', 'code')), false);
   assert.equal(store.readTranscript(2), 't');
   assert.equal(store.readShared(2, 'a.md').toString(), 'a');

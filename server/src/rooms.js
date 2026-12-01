@@ -115,26 +115,23 @@ export function listPublicRooms(db, userId) {
   ).all(userId).map((r) => ({ id: r.id, name: r.name, memberCount: r.n, createdAt: r.created_at }));
 }
 
-/**
- * 방 멤버가 이 방의 설정·멤버·대화 세션·채팅 기록을 이어 받는 새 방을 만든다(방장=요청자).
- * copyFiles(새 방 id, 옛 레포 id → 새 레포 id Map) 는 같은 트랜잭션 안에서 불러 파일 복사가 실패하면 방도 만들어지지 않게 한다
- */
-export function forkRoom(db, userId, roomId, { name, copyFiles }) {
+const FORK_BATCH = 2000;
+const unfinished = new Set(['queued', 'running', 'injecting', 'held']);
+const tick = () => new Promise((resolve) => setImmediate(resolve)); // 한 묶음 뒤 다른 요청이 끼어들게 이벤트 루프를 양보한다
+
+// 갈라내기 1단계(빠름): 새 방·레포 행만 만든다(코드 상태·조각 행은 파일 복사가 끝난 마지막 tx 에서). 새 방은 멤버가 없고 비공개라 끝날 때까지 누구에게도 안 보인다
+function forkBegin(db, userId, roomId, name) {
   const src = roomRow(db, roomId);
   if (!isMember(db, userId, roomId)) throw new Error('FORBIDDEN');
   name = roomName(name);
   return tx(db, () => {
-    const now = Date.now();
     const id = Number(db.prepare(
       `INSERT INTO rooms (name, invite_code, owner_id, claude_session_id, transcript_version,
-         default_model, default_effort, fork_pending, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         default_model, default_effort, fork_pending, is_public, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?)`,
     ).run(name, newCode(db), userId, src.claude_session_id, src.transcript_version,
-      src.default_model, src.default_effort, src.claude_session_id ? 1 : 0, now).lastInsertRowid);
-    db.prepare(
-      `INSERT INTO room_members (room_id, user_id, joined_at)
-       SELECT ?, user_id, joined_at FROM room_members WHERE room_id = ?`,
-    ).run(id, roomId);
-    // 레포를 하나씩 복사해 옛 id → 새 id 를 만든다(코드 상태 행도 새 id 로)
+      src.default_model, src.default_effort, src.claude_session_id ? 1 : 0, Date.now()).lastInsertRowid);
+    const members = db.prepare('SELECT user_id, joined_at FROM room_members WHERE room_id = ?').all(roomId);
+    // 레포를 하나씩 복사해 옛 id → 새 id 를 만든다
     const repoMap = new Map();
     for (const r of db.prepare('SELECT * FROM room_repos WHERE room_id = ? ORDER BY id').all(roomId)) {
       const newId = Number(db.prepare(
@@ -142,33 +139,95 @@ export function forkRoom(db, userId, roomId, { name, copyFiles }) {
          VALUES (?, ?, ?, ?, ?, ?)`,
       ).run(id, r.name, r.remote_url, r.base_branch, r.work_branch, r.origin_branch).lastInsertRowid);
       repoMap.set(r.id, newId);
-      db.prepare(
-        `INSERT INTO code_states (repo_id, base_commit, snapshot, size, updated_by, updated_at)
-         SELECT ?, base_commit, snapshot, size, updated_by, updated_at FROM code_states WHERE repo_id = ?`,
-      ).run(newId, r.id);
-      db.prepare(
-        `INSERT INTO code_parts (repo_id, seq, prev_snapshot, snapshot, base_commit, size, created_at)
-         SELECT ?, seq, prev_snapshot, snapshot, base_commit, size, created_at FROM code_parts WHERE repo_id = ?`,
-      ).run(newId, r.id);
     }
-    // 채팅 기록도 옮긴다. 아직 끝나지 않은 요청(과 그 답·끼워 넣은 글)은 원래 방에서 끝날 일이라 뺀다
-    const msgMap = new Map();
-    const copyMsg = db.prepare(
-      `INSERT INTO messages (room_id, user_id, kind, body, status, request_id, error, queued_at, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    );
-    for (const m of db.prepare('SELECT * FROM messages WHERE room_id = ? ORDER BY id').all(roomId)) {
-      if (['queued', 'running', 'injecting', 'held'].includes(m.status)) continue;
+    return { id, srcId: roomId, srcName: src.name, members, repoMap };
+  });
+}
+
+// 채팅 기록을 afterId 뒤로 limit 행만 옮긴다(한 묶음 = 한 트랜잭션). 아직 끝나지 않은 요청(과 그 답·끼워 넣은 글)은 원래 방에서 끝날 일이라 뺀다.
+// 이미 옮긴 글은 건너뛰고, 처음 뺀 끝나지 않은 요청 바로 앞 id 를 st.retryFrom 에 남긴다(다시 옮길 때 거기서부터).
+// 다음 묶음을 시작할 id 를 돌려주고, 더 없으면 null
+function forkCopyBatch(db, srcId, newId, afterId, st, limit) {
+  const { msgMap } = st;
+  const rows = db.prepare('SELECT * FROM messages WHERE room_id = ? AND id > ? ORDER BY id LIMIT ?').all(srcId, afterId, limit);
+  if (!rows.length) return null;
+  const copyMsg = db.prepare(
+    `INSERT INTO messages (room_id, user_id, kind, body, status, request_id, error, queued_at, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  );
+  tx(db, () => {
+    for (const m of rows) {
+      if (msgMap.has(m.id)) continue;
+      if (unfinished.has(m.status)) { st.retryFrom ??= m.id - 1; continue; }
       if (m.request_id != null && !msgMap.has(m.request_id)) continue; // 부모가 빠졌거나 다른 방 것
-      msgMap.set(m.id, Number(copyMsg.run(id, m.user_id, m.kind, m.body, m.status, m.request_id == null ? null : msgMap.get(m.request_id),
+      msgMap.set(m.id, Number(copyMsg.run(newId, m.user_id, m.kind, m.body, m.status, m.request_id == null ? null : msgMap.get(m.request_id),
         m.error, m.queued_at, m.created_at).lastInsertRowid));
     }
-    db.prepare(
-      "INSERT INTO messages (room_id, user_id, kind, body, created_at) VALUES (?, NULL, 'notice', ?, ?)",
-    ).run(id, `${src.name} 방에서 갈라졌어요`, now);
-    copyFiles?.(id, repoMap);
-    return toRoom(roomRow(db, id));
   });
+  return rows.at(-1).id;
+}
+
+/**
+ * 방 멤버가 이 방의 설정·멤버·대화 세션·채팅 기록을 이어 받는 새 방을 만든다(방장=요청자).
+ * 큰 방이 서버를 멈추지 않도록 채팅 기록은 묶음으로 나눠 옮기고(묶음 사이에 이벤트 루프 양보), 새 방은 끝나야 멤버에게 보인다.
+ * copyFiles(새 방 id, 옛 레포 id → 새 레포 id Map)는 비동기여도 된다. 실패하면 새 방 행을 지우고 removeFiles(새 방 id)로 폴더도 지운 뒤 예외를 그대로 던진다
+ * (대화 원본·조각 파일과 채팅 기록·코드 행이 서로 다른 시점 것이 되지 않게, 채팅·파일을 복사하는 동안 원래 방의 세션·버전·코드 체인이 바뀌면
+ *  채팅은 이어서, 파일은 다시 복사한다. 코드 행은 파일 복사가 끝난 뒤 바뀌지 않은 것을 확인한 같은 틱에 옮긴다)
+ */
+export async function forkRoom(db, userId, roomId, { name, copyFiles, removeFiles, batch = FORK_BATCH }) {
+  const b = forkBegin(db, userId, roomId, name);
+  try {
+    const code = db.prepare(
+      `SELECT r.id, c.snapshot, (SELECT group_concat(seq) FROM code_parts p WHERE p.repo_id = r.id) AS seqs
+       FROM room_repos r LEFT JOIN code_states c ON c.repo_id = r.id WHERE r.room_id = ? ORDER BY r.id`,
+    );
+    const snap = () => {
+      const r = roomRow(db, roomId); // 복사하는 사이 원래 방이 지워졌으면 NOT_FOUND
+      return { session: r.claude_session_id, version: r.transcript_version, code: JSON.stringify(code.all(roomId)) };
+    };
+    const st = { msgMap: new Map(), retryFrom: null };
+    let from = 0;
+    let before = snap(); // 채팅을 옮기기 전 값(옮기는 사이 실행이 끝나면 아래에서 달라진다)
+    for (let tries = 0; ; tries++) {
+      st.retryFrom = null;
+      let last = from;
+      for (let after = from; after !== null;) {
+        last = after;
+        after = forkCopyBatch(db, roomId, b.id, after, st, batch);
+        await tick();
+      }
+      from = st.retryFrom ?? last; // 다음엔 뺐던 끝나지 않은 요청부터(끝났으면 이번엔 들어간다)
+      await copyFiles?.(b.id, b.repoMap);
+      const after = snap();
+      if (after.session === before.session && after.version === before.version && after.code === before.code) break;
+      if (tries >= 2) throw new Error('INTERNAL'); // 실행이 계속 끝나는 중이라 일관된 대화 원본을 못 잡음
+      before = after;
+    }
+    return tx(db, () => {
+      roomRow(db, roomId);
+      for (const [oldRepo, newRepo] of b.repoMap) {
+        db.prepare(
+          `INSERT INTO code_states (repo_id, base_commit, snapshot, size, updated_by, updated_at)
+           SELECT ?, base_commit, snapshot, size, updated_by, updated_at FROM code_states WHERE repo_id = ?`,
+        ).run(newRepo, oldRepo);
+        db.prepare(
+          `INSERT INTO code_parts (repo_id, seq, prev_snapshot, snapshot, base_commit, size, created_at)
+           SELECT ?, seq, prev_snapshot, snapshot, base_commit, size, created_at FROM code_parts WHERE repo_id = ?`,
+        ).run(newRepo, oldRepo);
+      }
+      db.prepare('UPDATE rooms SET claude_session_id = ?, transcript_version = ?, fork_pending = ?, is_public = 1 WHERE id = ?')
+        .run(before.session, before.version, before.session ? 1 : 0, b.id);
+      const addMember = db.prepare('INSERT INTO room_members (room_id, user_id, joined_at) VALUES (?, ?, ?)');
+      for (const m of b.members) addMember.run(b.id, m.user_id, m.joined_at);
+      db.prepare("INSERT INTO messages (room_id, user_id, kind, body, created_at) VALUES (?, NULL, 'notice', ?, ?)")
+        .run(b.id, `${b.srcName} 방에서 갈라졌어요`, Date.now());
+      return toRoom(roomRow(db, b.id));
+    });
+  } catch (e) {
+    await dropRoomRows(db, b.id).catch(() => {}); // 반쯤 만든 방을 남기지 않는다
+    await Promise.resolve(removeFiles?.(b.id)).catch(() => {});
+    throw e;
+  }
 }
 
 export function leaveRoom(db, userId, roomId) {
@@ -216,9 +275,29 @@ export function regenerateInvite(db, userId, roomId) {
   return toRoom(roomRow(db, roomId));
 }
 
-export function deleteRoom(db, userId, roomId) {
-  ownedRoom(db, userId, roomId);
+const DELETE_BATCH = 5000;
+
+// 방 행과 딸린 행을 지운다. 메시지가 많으면 한 번에 cascade 하는 동안 서버가 멈추므로 먼저 묶음으로 나눠 지운다
+async function dropRoomRows(db, roomId, batch = DELETE_BATCH) {
+  const del = db.prepare('DELETE FROM messages WHERE id IN (SELECT id FROM messages WHERE room_id = ? LIMIT ?)');
+  while (Number(del.run(roomId, batch).changes) === batch) await tick();
   db.prepare('DELETE FROM rooms WHERE id = ?').run(roomId);
+}
+
+/**
+ * 방장이 방을 지운다. 멤버를 먼저 빼 방을 안 보이게(접근 불가) 한 뒤 메시지를 묶음으로 지운다.
+ * afterHidden 은 멤버를 뺀 직후(무거운 삭제 전) 불린다 — 호출부가 멤버에게 알릴 때 쓴다
+ */
+export async function deleteRoom(db, userId, roomId, { afterHidden, batch } = {}) {
+  ownedRoom(db, userId, roomId);
+  tx(db, () => {
+    db.prepare('UPDATE rooms SET is_public = 0 WHERE id = ?').run(roomId);
+    db.prepare('DELETE FROM room_members WHERE room_id = ?').run(roomId);
+    // 지우는 동안 대기열이 이 방 요청을 실행 배정하지 않게 진행 중 요청부터 지운다
+    db.prepare("DELETE FROM messages WHERE room_id = ? AND kind = 'claude_request' AND status IN ('queued', 'running', 'injecting', 'held')").run(roomId);
+  });
+  afterHidden?.();
+  await dropRoomRows(db, roomId, batch);
 }
 
 export function listRooms(db, userId) {
