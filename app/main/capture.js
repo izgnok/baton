@@ -415,6 +415,8 @@ export async function startCapture(outDir) {
     emit('approval:ask', { id: 'capture-q', requestId: runningId, roomId, toolName: 'AskUserQuestion', toolUseId: 'q1', input: qInput });
     await shoot(scene('13-question', 'room', at('repos', { q: true })));
     emit('approval:close', { requestId: runningId });
+    // 자동 확인(결과는 앱 stderr 의 CHECK 줄): 토스트·⌘\ 에 탭 유지, 큰 사진 첨부 때 멈춤, @ 멤버 후보 즉시
+    await shoot(scene('14-checks', 'room', at('members', { checks: true }), { check: ['tab', 'attach', 'mention'] }));
 
     await lightDark('-dark');
     await reposScene('04-room-repos-dark', true);

@@ -109,11 +109,92 @@ final class CaptureDriver {
                 try? await Task.sleep(for: .milliseconds(300))
             }
         }
+        for c in ui["check"]?.array?.compactMap(\.string) ?? [] { await check(c, room) }
         switch ui["scrollTo"]?.string {
         case "codeCard": room.scroll(.codeCard)
         case "top": room.scroll(.top)
         default: break
         }
+    }
+
+    /// 자동 확인: 결과를 stderr 에 `CHECK 이름 PASS|FAIL 내용` 한 줄로 남긴다(캡처 로그에서 본다)
+    private func check(_ name: String, _ room: RoomModel) async {
+        func report(_ ok: Bool, _ detail: String) {
+            FileHandle.standardError.write(Data("CHECK \(name) \(ok ? "PASS" : "FAIL") \(detail)\n".utf8))
+        }
+        let clock = ContinuousClock()
+        func ms(_ d: Duration) -> Int { Int(d / .milliseconds(1)) }
+        switch name {
+        case "tab":
+            // 화면 값(장면의 탭)과 다른 탭에서 토스트·⌘\(사이드바 접기·펴기)로 상위 화면이 다시 그려져도 탭이 그대로인지.
+            // 실제 앱은 화면 값이 늘 [레포]라, 다른 탭을 보고 있으면 되돌림이 보인다
+            room.tab = "shared"
+            try? await Task.sleep(for: .milliseconds(300))
+            app.toast("복사했어요")
+            try? await Task.sleep(for: .milliseconds(400))
+            let afterToast = room.tab
+            app.sidebarOpen.toggle()
+            try? await Task.sleep(for: .milliseconds(300))
+            app.sidebarOpen.toggle()
+            try? await Task.sleep(for: .milliseconds(400))
+            report(afterToast == "shared" && room.tab == "shared", "토스트 뒤=\(afterToast) 사이드바 뒤=\(room.tab) stick=\(room.stick)")
+        case "attach":
+            // 6000×4000 사진 첨부: 메인이 멈춘 최대 간격과 미리보기가 생기기까지
+            guard let png = Self.bigPNG(width: 6000, height: 4000) else { return report(false, "이미지 못 만듦") }
+            var maxGap: Duration = .zero
+            var last = clock.now
+            var ticking = true
+            let ticker = Task { @MainActor in
+                while ticking {
+                    try? await Task.sleep(for: .milliseconds(5))
+                    let now = clock.now
+                    maxGap = max(maxGap, now - last)
+                    last = now
+                }
+            }
+            let t0 = clock.now
+            room.composer.addImage(png)
+            let call = clock.now - t0
+            var thumb: Duration?
+            for _ in 0..<400 {
+                if room.composer.attachments.last?.thumb != nil { thumb = clock.now - t0; break }
+                try? await Task.sleep(for: .milliseconds(10))
+            }
+            try? await Task.sleep(for: .milliseconds(100)) // 미리보기를 그린 뒤까지
+            ticking = false
+            await ticker.value
+            for a in room.composer.attachments { room.composer.removeAttachment(a.id) }
+            report(thumb != nil && maxGap < .milliseconds(100), "추가 호출 \(ms(call))ms · 미리보기 \(thumb.map { "\(ms($0))ms" } ?? "안 생김") · 메인 최대 멈춤 \(ms(maxGap))ms · 원본 \(png.count / 1024)KB")
+        case "mention":
+            // @ 를 치자마자 멤버 후보가 뜨는지(공유 목록을 기다리지 않음)
+            room.composer.setText("")
+            let t0 = clock.now
+            room.composer.setText("@")
+            var first: Duration?
+            for _ in 0..<200 {
+                if !room.composer.items.isEmpty { first = clock.now - t0; break }
+                try? await Task.sleep(for: .milliseconds(5))
+            }
+            let names = room.composer.items.prefix(4).map { "\($0.source):\($0.name)" }.joined(separator: ",")
+            report(first != nil && first! < .milliseconds(100), "첫 후보 \(first.map { "\(ms($0))ms" } ?? "없음") · \(names)")
+            room.composer.setText("")
+        default:
+            report(false, "모르는 확인")
+        }
+    }
+
+    /// 단색이 아닌 큰 PNG(압축이 너무 잘 되지 않게 띠를 그린다)
+    private static func bigPNG(width: Int, height: Int) -> Data? {
+        guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: width, pixelsHigh: height, bitsPerSample: 8, samplesPerPixel: 4,
+                                         hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) else { return nil }
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+        for i in 0..<40 {
+            NSColor(calibratedHue: CGFloat(i) / 40, saturation: 0.5, brightness: 0.9, alpha: 1).setFill()
+            NSRect(x: 0, y: CGFloat(i) * CGFloat(height) / 40, width: CGFloat(width), height: CGFloat(height) / 40).fill()
+        }
+        NSGraphicsContext.restoreGraphicsState()
+        return rep.representation(using: .png, properties: [:])
     }
 
     /// 붙여넣은 화면 캡처처럼 보이는 가짜 이미지(창 모양 띠 두 개)
