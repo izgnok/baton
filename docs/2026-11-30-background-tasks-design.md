@@ -16,7 +16,7 @@
 | B2 | 그동안 보낸 Claude 메시지는 **누가 보냈든** 대기 없이 살아 있는 Claude 에 바로 넣는다(그 Claude 는 처음 요청한 사람의 맥·구독으로 돈다). `/` 명령은 지금처럼 대기 |
 | B3 | 백그라운드 작업이 끝나 Claude 가 이어 쓴 내용은 **새 답 블록**("백그라운드 작업 끝남 · 작업 이름")으로 따로 보인다 |
 | B4 | 백그라운드 칸의 각 작업에 **[중단]** — 요청한 사람·방장만. Claude Code 제어 요청 `stop_task` 로 멈춘다 |
-| B5 | 작업을 누르면 **상세 창** — 방 사람 모두. 종류(명령·서브에이전트·기타), 전체 명령/지시문, 상태, 지난 시간, 지금까지의 출력(`get_task_output`, 실행 중인 맥에서 읽음. 셸·Monitor 만 받고 서브에이전트는 "no shell or Monitor task" 오류라 서브에이전트는 요청하지 않고 안내만 — 12-01 실측) |
+| B5 | 작업을 누르면 **상세 창**(12-01 결정 50 으로 칸 안 펼치기로 바뀜) — 방 사람 모두. 종류(명령·서브에이전트·기타), 전체 명령/지시문, 상태, 지난 시간, 지금까지의 출력(`get_task_output`, 실행 중인 맥에서 읽음. 셸·Monitor 만 받고 서브에이전트는 "no shell or Monitor task" 오류라 서브에이전트는 요청하지 않고 안내만 — 12-01 실측) |
 
 실측(11-30, 임시 폴더·haiku): `-p --input-format stream-json` 실행 중 stdin 에 `{"type":"control_request","request_id":"…","request":{"subtype":"stop_task","task_id":"…"}}` → `control_response success`, 0.5초 뒤 `task_notification status:"stopped"`. `get_task_output` → `{output, total_bytes, truncated}`.
 
