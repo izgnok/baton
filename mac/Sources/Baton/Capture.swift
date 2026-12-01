@@ -131,7 +131,7 @@ final class CaptureDriver {
         let main = try await render(view)
         var overlays: [NSWindow] = []
         if let sheet = window.attachedSheet { overlays.append(sheet) }
-        overlays += NSApp.windows.filter { $0.isVisible && String(describing: type(of: $0)).contains("Popover") } // 답 글 고르기 메뉴
+        overlays += NSApp.windows.filter { $0.isVisible && $0 is NSPanel && $0.parent === window } // 답 글 고르기 메뉴
         overlays += previews.windows.filter(\.isVisible)
         for w in overlays {
             guard let sv = w.contentView else { continue }

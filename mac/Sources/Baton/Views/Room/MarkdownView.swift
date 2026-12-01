@@ -10,8 +10,20 @@ struct MarkdownView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            ForEach(Array(blocks.enumerated()), id: \.offset) { i, block in
-                blockView(block).padding(.top, i > 0 && isHeading(block) ? 8 : 0)
+            if let room, pickable {
+                // 방 답: 이어진 글 블록(문단·목록·인용문·제목)을 텍스트 뷰 하나로 — 여러 문단에 걸쳐 고를 수 있다.
+                // 코드 블록·표·구분선·시각화 줄에서만 끊긴다
+                ForEach(Array(MarkdownFlow.segments(blocks).enumerated()), id: \.offset) { _, seg in
+                    switch seg {
+                    case .flow(let flow, let first):
+                        pickText(room, MarkdownStyle.flow(flow)).padding(.top, !first && flow.first.map(isHeading) == true ? 8 : 0)
+                    case .block(let block, let first): blockView(block).padding(.top, !first && isHeading(block) ? 8 : 0)
+                    }
+                }
+            } else {
+                ForEach(Array(blocks.enumerated()), id: \.offset) { i, block in
+                    blockView(block).padding(.top, i > 0 && isHeading(block) ? 8 : 0)
+                }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -24,30 +36,26 @@ struct MarkdownView: View {
     private func blockView(_ block: MarkdownBlock) -> some View {
         switch block {
         case .heading(let level, let text):
-            if let room, pickable {
-                pickText(room, MarkdownStyle.ns(SharedMention.linked(text), size: 15, weight: level <= 2 ? .bold : .semibold, color: Theme.text, sizeOverride: level == 1 ? 17 : 15, lineSpacing: 4))
-            } else {
-                Text(MarkdownStyle.apply(SharedMention.linked(text), size: 15, weight: level <= 2 ? .bold : .semibold, color: Theme.text, sizeOverride: level == 1 ? 17 : 15))
-                    .lineSpacing(4)
-            }
+            Text(MarkdownStyle.apply(SharedMention.linked(text), size: 15, weight: level <= 2 ? .bold : .semibold, color: Theme.text, sizeOverride: level == 1 ? 17 : 15))
+                .lineSpacing(4)
         case .paragraph(let text):
             if let room, let v = VisualLine.match(String(text.characters)) {
                 VisualCard(room: room, path: v.path, kind: v.kind)
             } else {
-                body(text, color: Theme.text)
+                Text(MarkdownStyle.apply(SharedMention.linked(text), size: 15, weight: .regular, color: Theme.text)).lineSpacing(5)
             }
         case .listItem(let ordered, let index, let depth, let text):
             HStack(alignment: .firstTextBaseline, spacing: 4) {
                 Text(ordered ? "\(index)." : (depth == 0 ? "•" : "◦"))
                     .font(Fonts.font(15, .regular)).foregroundStyle(Theme.sub)
                     .frame(width: 24, alignment: .trailing)
-                body(text, color: Theme.text)
+                Text(MarkdownStyle.apply(SharedMention.linked(text), size: 15, weight: .regular, color: Theme.text)).lineSpacing(5)
             }
             .padding(.leading, CGFloat(depth) * 24)
         case .quote(let text):
             HStack(alignment: .top, spacing: 12) {
                 Rectangle().fill(Theme.line).frame(width: 3)
-                body(text, color: Theme.sub)
+                Text(MarkdownStyle.apply(SharedMention.linked(text), size: 15, weight: .regular, color: Theme.sub)).lineSpacing(5)
             }
             .fixedSize(horizontal: false, vertical: true)
         case .code(_, let text):
@@ -56,16 +64,6 @@ struct MarkdownView: View {
             tableView(header: header, rows: rows)
         case .rule:
             Rectangle().fill(Theme.line).frame(height: 1).padding(.vertical, 4)
-        }
-    }
-
-    /// 본문 글(문단·목록 항목·인용문): 방 답이면 고를 수 있는 문단, 아니면 SwiftUI Text
-    @ViewBuilder
-    private func body(_ text: AttributedString, color: Color) -> some View {
-        if let room, pickable {
-            pickText(room, MarkdownStyle.ns(SharedMention.linked(text), size: 15, weight: .regular, color: color, lineSpacing: 5))
-        } else {
-            Text(MarkdownStyle.apply(SharedMention.linked(text), size: 15, weight: .regular, color: color)).lineSpacing(5)
         }
     }
 

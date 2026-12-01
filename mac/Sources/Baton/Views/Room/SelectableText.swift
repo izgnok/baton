@@ -48,6 +48,92 @@ extension MarkdownStyle {
     }
 }
 
+/// 방 답 마크다운을 "이어진 글 묶음"과 "따로 그리는 블록"으로 나눈다. 글 묶음은 텍스트 뷰 하나라 여러 문단에 걸쳐 고를 수 있다
+enum MarkdownFlow {
+    enum Segment {
+        /// 문단·목록 항목·인용문·제목이 이어진 것. first: 답의 첫 블록인지(제목 위 여백)
+        case flow([MarkdownBlock], first: Bool)
+        /// 코드 블록·표·구분선·시각화 줄
+        case block(MarkdownBlock, first: Bool)
+    }
+
+    static func segments(_ blocks: [MarkdownBlock]) -> [Segment] {
+        var out: [Segment] = []
+        var run: [MarkdownBlock] = []
+        var runFirst = true
+        for (i, b) in blocks.enumerated() {
+            if isFlow(b) {
+                if run.isEmpty { runFirst = i == 0 }
+                run.append(b)
+            } else {
+                if !run.isEmpty { out.append(.flow(run, first: runFirst)); run = [] }
+                out.append(.block(b, first: i == 0))
+            }
+        }
+        if !run.isEmpty { out.append(.flow(run, first: runFirst)) }
+        return out
+    }
+
+    private static func isFlow(_ b: MarkdownBlock) -> Bool {
+        switch b {
+        case .heading, .listItem, .quote: true
+        case .paragraph(let t): VisualLine.match(String(t.characters)) == nil
+        default: false
+        }
+    }
+}
+
+extension NSAttributedString.Key {
+    /// 인용문 왼쪽 세로줄을 그릴 범위
+    static let quoteBar = NSAttributedString.Key("batonQuoteBar")
+}
+
+extension MarkdownStyle {
+    /// 이어진 글 블록을 문단 하나씩(블록 사이 8, 제목 위 +8)으로 이어 붙인다. 블록 안 줄바꿈은 같은 문단으로(U+2028)
+    static func flow(_ blocks: [MarkdownBlock]) -> NSAttributedString {
+        let out = NSMutableAttributedString()
+        for (i, b) in blocks.enumerated() {
+            let last = i == blocks.count - 1
+            let para = NSMutableParagraphStyle()
+            let piece: NSMutableAttributedString
+            switch b {
+            case .heading(let level, let text):
+                piece = NSMutableAttributedString(attributedString: ns(SharedMention.linked(text), size: 15, weight: level <= 2 ? .bold : .semibold, color: Theme.text, sizeOverride: level == 1 ? 17 : 15, lineSpacing: 4))
+                para.lineSpacing = 4
+                if i > 0 { para.paragraphSpacingBefore = 8 }
+            case .listItem(let ordered, let index, let depth, let text):
+                let lead = CGFloat(depth) * 24
+                para.lineSpacing = 5
+                para.firstLineHeadIndent = lead
+                para.headIndent = lead + 28
+                para.tabStops = [NSTextTab(textAlignment: .right, location: lead + 24), NSTextTab(textAlignment: .left, location: lead + 28)]
+                piece = NSMutableAttributedString(string: "\t\(ordered ? "\(index)." : (depth == 0 ? "•" : "◦"))\t",
+                                                  attributes: [.font: nsFont(15, .regular), .foregroundColor: NSColor(Theme.sub)])
+                piece.append(ns(SharedMention.linked(text), size: 15, weight: .regular, color: Theme.text, lineSpacing: 5))
+            case .quote(let text):
+                piece = NSMutableAttributedString(attributedString: ns(SharedMention.linked(text), size: 15, weight: .regular, color: Theme.sub, lineSpacing: 5))
+                para.lineSpacing = 5
+                para.firstLineHeadIndent = 15
+                para.headIndent = 15
+                piece.addAttribute(.quoteBar, value: true, range: NSRange(location: 0, length: piece.length))
+            case .paragraph(let text):
+                piece = NSMutableAttributedString(attributedString: ns(SharedMention.linked(text), size: 15, weight: .regular, color: Theme.text, lineSpacing: 5))
+                para.lineSpacing = 5
+            default:
+                continue
+            }
+            piece.mutableString.replaceOccurrences(of: "\n", with: "\u{2028}", options: [], range: NSRange(location: 0, length: piece.length))
+            if !last {
+                para.paragraphSpacing = 8
+                piece.append(NSAttributedString(string: "\n", attributes: piece.length > 0 ? piece.attributes(at: piece.length - 1, effectiveRange: nil) : [:]))
+            }
+            piece.addAttribute(.paragraphStyle, value: para, range: NSRange(location: 0, length: piece.length))
+            out.append(piece)
+        }
+        return out
+    }
+}
+
 /// 문단 하나를 고를 수 있게 그린다(편집 불가·배경 투명·높이는 글에 맞춤).
 /// 글을 고르고 마우스를 떼면 고른 글 위에 [인용] · [사이드 채팅에서 질문] 메뉴를 띄운다
 struct SelectableText: NSViewRepresentable {
@@ -105,7 +191,7 @@ struct SelectableText: NSViewRepresentable {
 
         func textViewDidChangeSelection(_ notification: Notification) {
             guard let tv = notification.object as? PickTextView, tv.selectedRange().length == 0 else { return }
-            tv.closeMenu()
+            PickTextView.closeAnyMenu()
         }
     }
 }
@@ -114,63 +200,95 @@ struct SelectableText: NSViewRepresentable {
 final class PickTextView: NSTextView {
     var onPick: ((TextPick, String) -> Void)?
     private static weak var active: PickTextView?
-    private static var popover: NSPopover?
-    private var scrollObserver: NSObjectProtocol?
 
     override func mouseDown(with event: NSEvent) {
         if let other = Self.active, other !== self { other.setSelectedRange(NSRange(location: 0, length: 0)) }
         Self.active = self
-        closeMenu()
+        TextPickPanel.close()
         super.mouseDown(with: event) // 고르는 동안 여기서 돈다 — 돌아오면 마우스를 뗀 것
         showMenuForSelection(at: NSEvent.mouseLocation)
     }
 
-    override func keyDown(with event: NSEvent) {
-        if event.keyCode == 53 { closeMenu(); return } // ESC
-        super.keyDown(with: event)
-    }
-
-    /// mouse: 마우스를 뗀 화면 위치. SwiftUI 스크롤 안에서는 이 뷰의 좌표가 그려진 자리와 어긋날 수 있어(실측 300px)
-    /// 창 최상위 뷰에 마우스 자리(그 줄 높이)를 기준으로 띄운다. nil 이면(캡처) 고른 글 자리
+    /// mouse: 마우스를 뗀 화면 위치(그 줄 위에 띄운다). nil 이면(캡처) 고른 글 첫 줄 자리
     func showMenuForSelection(at mouse: NSPoint? = nil) {
         let r = selectedRange()
-        guard r.length > 0, let onPick, let picked = QuoteText.selection((string as NSString).substring(with: r)), let window else { return }
-        let line = firstRect(forCharacterRange: r, actualRange: nil)
-        let anchor: NSView
-        let rect: NSRect
-        if let mouse, let root = window.contentView {
-            let h = max(16, line.height)
-            anchor = root
-            rect = root.convert(window.convertFromScreen(NSRect(x: mouse.x - 1, y: mouse.y - h / 2, width: 2, height: h)), from: nil)
-        } else {
-            anchor = self
-            rect = convert(window.convertFromScreen(line), from: nil)
-        }
+        // 목록 기호 앞뒤 탭·블록 안 줄바꿈(U+2028)을 글로 되돌린다
+        let raw = (string as NSString).substring(with: r)
+            .replacingOccurrences(of: "\u{2028}", with: "\n")
+            .split(separator: "\n", omittingEmptySubsequences: false)
+            .map { $0.hasPrefix("\t") ? $0.drop(while: { $0 == "\t" }).replacingOccurrences(of: "\t", with: " ") : $0.replacingOccurrences(of: "\t", with: " ") }
+            .joined(separator: "\n")
+        guard r.length > 0, let onPick, let picked = QuoteText.selection(raw), let window else { return }
+        // SwiftUI 스크롤 안에서는 이 뷰의 좌표·NSPopover 위치가 그려진 자리와 어긋난다(실측 300~400px) → 화면 좌표에 직접 놓는다
+        let at = mouse ?? { let l = firstRect(forCharacterRange: r, actualRange: nil); return NSPoint(x: l.midX, y: l.midY) }()
+        TextPickPanel.show(above: at, in: window, scroll: enclosingScrollView) { kind in onPick(kind, picked) }
+    }
 
-        let pop = NSPopover()
-        pop.behavior = .transient
-        pop.animates = false
-        pop.contentViewController = NSHostingController(rootView: TextPickMenu { [weak self] kind in
-            self?.closeMenu()
-            onPick(kind, picked)
-        })
-        Self.popover = pop
-        pop.show(relativeTo: rect, of: anchor, preferredEdge: anchor.isFlipped ? .minY : .maxY) // 위쪽
-        // 사용자가 채팅을 스크롤하면 닫는다(답을 따라가는 자동 스크롤에는 닫지 않는다)
-        if let scroll = enclosingScrollView {
-            scrollObserver = NotificationCenter.default.addObserver(forName: NSScrollView.willStartLiveScrollNotification, object: scroll, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.closeMenu() }
-            }
+    /// 인용문 왼쪽 세로줄(3px)
+    override func drawBackground(in rect: NSRect) {
+        super.drawBackground(in: rect)
+        guard let storage = textStorage, let lm = layoutManager, let tc = textContainer else { return }
+        NSColor(Theme.line).setFill()
+        storage.enumerateAttribute(.quoteBar, in: NSRange(location: 0, length: storage.length)) { v, range, _ in
+            guard v != nil else { return }
+            let box = lm.boundingRect(forGlyphRange: lm.glyphRange(forCharacterRange: range, actualCharacterRange: nil), in: tc)
+            NSRect(x: textContainerOrigin.x, y: box.minY + textContainerOrigin.y, width: 3, height: box.height).fill()
         }
     }
 
     /// 떠 있는 고르기 메뉴를 닫는다(캡처가 장면을 바꿀 때)
-    static func closeAnyMenu() { active?.closeMenu() ?? popover?.close(); popover = nil }
+    static func closeAnyMenu() { TextPickPanel.close() }
+}
 
-    func closeMenu() {
-        if let o = scrollObserver { NotificationCenter.default.removeObserver(o); scrollObserver = nil }
-        Self.popover?.close()
-        Self.popover = nil
+/// 고르기 메뉴 창(테두리 없는 작은 창, 본 창의 자식). 바깥 누르기·ESC·사용자 스크롤·창 비활성에 닫는다
+@MainActor
+private enum TextPickPanel {
+    private static var panel: NSPanel?
+    private static var monitors: [Any] = []
+    private static var observers: [NSObjectProtocol] = []
+
+    static func show(above point: NSPoint, in window: NSWindow, scroll: NSScrollView?, pick: @escaping (TextPick) -> Void) {
+        close()
+        let host = NSHostingView(rootView: TextPickMenu { kind in close(); pick(kind) })
+        host.frame.size = host.fittingSize
+        let size = host.fittingSize
+        let p = NSPanel(contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        p.isOpaque = false
+        p.backgroundColor = .clear
+        p.hasShadow = true
+        p.contentView = host
+        // 마우스 자리 줄(약 20px) 위로 띄우고, 본 창 밖으로 나가지 않게 가로를 맞춘다
+        let f = window.frame
+        let x = min(max(point.x - size.width / 2, f.minX + 8), f.maxX - size.width - 8)
+        p.setFrameOrigin(NSPoint(x: x, y: point.y + 14))
+        window.addChildWindow(p, ordered: .above)
+        panel = p
+
+        monitors.append(NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { e in
+            if e.window !== panel { close() }
+            return e
+        } as Any)
+        monitors.append(NSEvent.addLocalMonitorForEvents(matching: .keyDown) { e in
+            if e.keyCode == 53, panel != nil { close(); return nil } // ESC
+            return e
+        } as Any)
+        if let scroll {
+            observers.append(NotificationCenter.default.addObserver(forName: NSScrollView.willStartLiveScrollNotification, object: scroll, queue: .main) { _ in
+                MainActor.assumeIsolated { close() }
+            })
+        }
+        observers.append(NotificationCenter.default.addObserver(forName: NSWindow.didResignKeyNotification, object: window, queue: .main) { _ in
+            MainActor.assumeIsolated { close() }
+        })
+    }
+
+    static func close() {
+        for m in monitors { NSEvent.removeMonitor(m) }
+        monitors = []
+        for o in observers { NotificationCenter.default.removeObserver(o) }
+        observers = []
+        if let p = panel { p.parent?.removeChildWindow(p); p.orderOut(nil) }
+        panel = nil
     }
 }
 
@@ -184,5 +302,7 @@ private struct TextPickMenu: View {
             Button("사이드 채팅에서 질문") { pick(.side) }.buttonStyle(.text).padding(.horizontal, 10)
         }
         .padding(.vertical, 6)
+        .background(RoundedRectangle(cornerRadius: 8).fill(Theme.panel))
+        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.line, lineWidth: 1))
     }
 }
