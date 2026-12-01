@@ -127,6 +127,8 @@ final class AppModel {
     @ObservationIgnored weak var currentRoom: RoomModel?
     /// 최근에 연 방 모델(최근 순, 최대 roomCacheLimit). 다시 들어가면 기억한 채팅을 바로 보여 주고 뒤에서 최신으로 맞춘다
     @ObservationIgnored var roomModels: [RoomModel] = []
+    /// 기억에서 밀려난 방의 쓰다 만 입력 글(앱이 켜져 있는 동안만). 다시 열면 입력칸에 돌려놓는다
+    @ObservationIgnored var drafts: [Int: String] = [:]
     /// 방마다 사이드 채팅 하나(앱이 켜져 있는 동안만, 방 모델 기억과 따로)
     var sideChats: [Int: SideChatModel] = [:]
 

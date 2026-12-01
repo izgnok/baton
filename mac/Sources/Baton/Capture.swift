@@ -177,6 +177,33 @@ final class CaptureDriver {
             let names = room.composer.items.prefix(4).map { "\($0.source):\($0.name)" }.joined(separator: ",")
             report(first != nil && first! < .milliseconds(100), "첫 후보 \(first.map { "\(ms($0))ms" } ?? "없음") · \(names)")
             room.composer.setText("")
+        case "draft":
+            // 입력칸에 쓰다 만 글이 홈에 갔다 돌아와도(입력칸이 새로 만들어져도) 남는지
+            func field() -> NSTextView? {
+                func find(_ v: NSView) -> NSTextView? {
+                    if let t = v as? NSTextView, t.accessibilityLabel() == "메시지 입력" { return t }
+                    for s in v.subviews { if let t = find(s) { return t } }
+                    return nil
+                }
+                return NSApp.windows.lazy.compactMap { $0.contentView.flatMap(find) }.first
+            }
+            let (id, tab) = (room.roomId, room.tab)
+            func reopen() async {
+                app.screen = .rooms
+                try? await Task.sleep(for: .milliseconds(500))
+                app.screen = .room(id: id, tab: tab, preview: nil)
+                try? await Task.sleep(for: .milliseconds(700))
+            }
+            // 앞 장면이 글을 채운 적 없는 새 방 모델에서 시작한다(실제 앱에서 처음 쓰는 방)
+            app.roomModels.removeAll { $0.roomId == id }
+            await reopen()
+            guard let tv = field() else { return report(false, "입력칸 못 찾음") }
+            tv.insertText("쓰다 만 글", replacementRange: NSRange(location: NSNotFound, length: 0))
+            try? await Task.sleep(for: .milliseconds(200))
+            await reopen()
+            let back = field()?.string
+            report(back == "쓰다 만 글", "돌아온 입력칸=\(back.map { "\"\($0)\"" } ?? "없음")")
+            app.currentRoom?.composer.setText("")
         default:
             report(false, "모르는 확인")
         }

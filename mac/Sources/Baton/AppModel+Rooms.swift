@@ -19,14 +19,19 @@ extension AppModel {
             return m
         }
         let m = RoomModel(roomId: id, app: self, tab: tab)
+        if let d = drafts.removeValue(forKey: id) { m.composer.setText(d) }
         roomModels.insert(m, at: 0)
-        if roomModels.count > Self.roomCacheLimit { roomModels.removeLast() }
+        if roomModels.count > Self.roomCacheLimit {
+            let old = roomModels.removeLast()
+            if !old.composer.text.isEmpty { drafts[old.roomId] = old.composer.text }
+        }
         return m
     }
 
     /// 나간·삭제된 방은 기억에서 지운다
     func forgetRoom(_ id: Int) {
         roomModels.removeAll { $0.roomId == id }
+        drafts[id] = nil
         sideChats.removeValue(forKey: id)?.discard()
     }
 

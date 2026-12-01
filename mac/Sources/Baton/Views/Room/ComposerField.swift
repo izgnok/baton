@@ -163,7 +163,8 @@ struct ComposerField: NSViewRepresentable {
     final class Coordinator: NSObject, NSTextViewDelegate {
         var model: ComposerModel
         weak var textView: NSTextView?
-        var pushed = 0
+        /// -1: 새로 만든 입력칸은 처음 한 번 모델 글을 받아 온다(다른 방에 갔다 오면 칸이 새로 만들어진다 — 쓰던 글 유지)
+        var pushed = -1
         var focusServed = 0
         var pushing = false
 
