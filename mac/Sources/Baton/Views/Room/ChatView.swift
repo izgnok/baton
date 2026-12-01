@@ -20,6 +20,8 @@ private final class ChatBox {
     var followSerial = 0
     /// 마지막으로 코드가 scrollTo 를 부른 때(그 직후의 위치 변화는 사용자가 한 게 아니다)
     var lastAuto = Date.distantPast
+    /// 사용자가 마지막으로 휠·스크롤바를 움직인 시각(그 직후에는 다시 맞추기로 끌어당기지 않는다)
+    var lastUser = Date.distantPast
     weak var window: NSWindow?
     /// 사용자가 위로 스크롤했다(맨 아래 줄이 충분히 벗어나면 읽는 중)
     var scrolledUp = false
@@ -129,6 +131,11 @@ struct ChatView: View {
                     reading = true
                 }
                 if y < -20, !reading, !box.following { scrollToBottom(proxy, retry: false, delay: 30) }
+                // 맨 아래를 따라가는 중인데(사용자가 올리지 않음) 진행 줄·펼친 묶음 높이가 늦게 늘어 맨 아래 여백이 화면 밖으로 밀렸으면 다시 맞춘다.
+                // 새 이벤트가 한참 안 오는 동안(생각하는 중) 애매한 위치에 멈춰 있지 않게
+                else if settled, y > frame.height + 2, !reading, !box.scrolledUp, !box.following, Date().timeIntervalSince(box.lastUser) > 0.5 {
+                    scrollToBottom(proxy, retry: false, delay: 16)
+                }
             }
             .onAppear {
                 watchWheel()
@@ -209,9 +216,12 @@ struct ChatView: View {
         guard wheelMonitor == nil else { return }
         wheelMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { e in
             // 미리보기 창 등 다른 창의 휠은 무시한다
-            if e.scrollingDeltaY > 0, box.window == nil || e.window === box.window, let h = e.window?.contentView?.bounds.height {
+            if box.window == nil || e.window === box.window, let h = e.window?.contentView?.bounds.height {
                 let p = CGPoint(x: e.locationInWindow.x, y: h - e.locationInWindow.y)
-                if frame.contains(p) { reading = true }
+                if frame.contains(p) {
+                    box.lastUser = Date()
+                    if e.scrollingDeltaY > 0 { reading = true }
+                }
             }
             return e
         }
@@ -221,6 +231,7 @@ struct ChatView: View {
     private func userScrolledUp() {
         // 코드가 방금 맨 아래로 맞춘 직후의 흔들림은 사용자가 한 게 아니다
         guard Date().timeIntervalSince(box.lastAuto) > 0.15 else { return }
+        box.lastUser = Date()
         box.scrolledUp = true
         if ChatFollow.isReading(scrolledUp: true, bottomY: box.bottomY, viewportHeight: frame.height) {
             box.scrolledUp = false
@@ -244,6 +255,8 @@ struct ChatView: View {
                 guard !Task.isCancelled, !reading else { settled = true; return }
                 box.lastAuto = Date()
                 if let last = model.rows.last?.id { proxy.scrollTo(last, anchor: .bottom) } else { proxy.scrollTo("bottom", anchor: .bottom) }
+                // 마지막 줄 아래 여백까지 보이게(마지막 줄만 맞추면 화면 끝에 걸친다). 여백 줄은 마지막 줄 바로 뒤라 위치 짐작이 틀리지 않는다
+                proxy.scrollTo("bottom", anchor: .bottom)
                 if !settled {
                     try? await Task.sleep(for: .milliseconds(32))
                     if let last = model.rows.last?.id { proxy.scrollTo(last, anchor: .bottom) }
