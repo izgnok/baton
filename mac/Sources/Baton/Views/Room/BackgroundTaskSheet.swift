@@ -49,7 +49,7 @@ struct BackgroundTaskSheet: View {
                     }
                 }
                 Spacer()
-                if t.running { Button("새로고침") { Task { await load(t) } }.buttonStyle(.baton(.soft, .regular)) }
+                if t.running, t.outputReadable { Button("새로고침") { Task { await load(t) } }.buttonStyle(.baton(.soft, .regular)) }
                 Button("닫기") { dismiss() }
                     .buttonStyle(.baton(.secondary, .regular))
                     .keyboardShortcut(.cancelAction)
@@ -62,7 +62,7 @@ struct BackgroundTaskSheet: View {
         .trackSheet(.confirm) // 읽기만 하지만, 열려 있는 동안 승인 창이 위에 겹치지 않게 띠로 알린다
         .task {
             detail = model.taskDetail(task)
-            if task.running { await load(task) }
+            if task.running, task.outputReadable { await load(task) }
         }
     }
 
@@ -75,7 +75,9 @@ struct BackgroundTaskSheet: View {
 
     /// 진행 중이면 읽어 온 출력, 끝났으면 알림의 요약
     @ViewBuilder private func outputBox(_ t: BackgroundTask) -> some View {
-        if t.running {
+        if t.running, !t.outputReadable {
+            note("서브에이전트는 중간 출력을 읽을 수 없어요. 진행은 답 안의 서브에이전트 카드에서 볼 수 있어요")
+        } else if t.running {
             switch output {
             case .loading: note("불러오는 중…")
             case .notRunning: note("실행 중인 맥에서만 읽을 수 있어요")

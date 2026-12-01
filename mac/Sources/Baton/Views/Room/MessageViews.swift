@@ -155,9 +155,10 @@ struct RequestMeta: View {
     let mine: Bool
 
     var body: some View {
+        // 첫 답은 끝났고 백그라운드 작업만 도는 중: 칩·[중단] 없이 끝난 요청처럼 둔다(작업별 중단은 백그라운드 칸에서)
+        let answered = m.status == "running" && m.answeredAt != nil
         HStack(spacing: 8) {
-            // 첫 답은 끝났고 백그라운드 작업만 도는 중: "실행 중" 대신 "답 끝남 · 백그라운드 n개"
-            StatusBadge(status: m.status, text: m.status == "running" && m.answeredAt != nil ? BackgroundTasks.answeredText(running: model.runningBackground[m.id] ?? 0) : nil)
+            if !answered { StatusBadge(status: m.status) }
             if (m.status == "failed" || m.status == "held"), let err = m.error {
                 let text = Format.failText(err)
                 Text(text).typo(.ui).foregroundStyle(Theme.dangerText).lineLimit(1).truncationMode(.tail).help(text)
@@ -165,7 +166,7 @@ struct RequestMeta: View {
             if m.status == "queued", mine, !m.body.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("/"), model.hasRunningRequest {
                 Button("지금 보내기") { model.inject(m.id) }.buttonStyle(.baton(.soft, .small)).help("실행 중인 Claude 가 다음 단계에서 읽고 같은 답에 반영해요")
             }
-            if ["queued", "running", "held"].contains(m.status), mine || model.isOwner {
+            if ["queued", "running", "held"].contains(m.status), !answered, mine || model.isOwner {
                 Button("중단") { model.cancel(m.id) }.buttonStyle(.baton(.danger, .small)).help(m.status == "queued" ? "대기 취소" : "")
             }
             if ["failed", "held", "cancelled"].contains(m.status), mine {
@@ -181,8 +182,6 @@ struct RequestMeta: View {
 
 struct StatusBadge: View {
     let status: String
-    /// 상태 문구를 바꿔 보일 때
-    var text: String?
 
     private var colors: (bg: Color, fg: Color) {
         switch status {
@@ -195,7 +194,7 @@ struct StatusBadge: View {
     }
 
     var body: some View {
-        Text(text ?? Format.statusText[status] ?? status)
+        Text(Format.statusText[status] ?? status)
             .typo(.captionStrong).foregroundStyle(colors.fg)
             .padding(.horizontal, 8).frame(height: 20)
             .background(RoundedRectangle(cornerRadius: Theme.radius).fill(colors.bg))

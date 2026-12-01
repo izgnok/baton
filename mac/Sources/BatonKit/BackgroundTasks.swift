@@ -77,9 +77,14 @@ public struct BackgroundTask: Equatable, Sendable, Identifiable {
         return agent ? "서브에이전트 · \(n)" : n
     }
 
+    public var isAgent: Bool { type == "local_agent" || (type.isEmpty && agent) }
+
+    /// 중간 출력을 읽을 수 있나. Claude Code 의 get_task_output 은 셸·Monitor 작업만 받는다(서브에이전트는 오류)
+    public var outputReadable: Bool { !isAgent }
+
     /// "명령"·"서브에이전트"·"기타"
     public var kindLabel: String {
-        if type == "local_agent" || (type.isEmpty && agent) { return "서브에이전트" }
+        if isAgent { return "서브에이전트" }
         return type == "local_bash" ? "명령" : "기타"
     }
 
@@ -174,9 +179,6 @@ public enum BackgroundTasks {
         }
         return task.detail
     }
-
-    /// 요청 상태 줄: 답은 끝났고 백그라운드가 n개 남았을 때
-    public static func answeredText(running n: Int) -> String { n > 0 ? "답 끝남 · 백그라운드 \(n)개" : "답 끝남" }
 
     /// 칸 안 줄에 쓰는 이름(길면 말줄임은 화면이 한다)과 "종료됨 n개 ▸"
     public static func endedLabel(_ n: Int, open: Bool) -> String { "종료됨 \(n)개 \(open ? "▾" : "▸")" }

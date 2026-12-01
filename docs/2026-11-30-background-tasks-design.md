@@ -12,11 +12,11 @@
 
 | # | 결정 |
 |---|---|
-| B1 | 첫 답(`result`)이 왔는데 백그라운드 작업이 남아 있으면, 요청은 **"답 끝남 · 백그라운드 n개"** 로 보이고 Claude 프로세스와 stdin 은 살려 둔다 |
+| B1 | 첫 답(`result`)이 왔는데 백그라운드 작업이 남아 있으면, 요청은 답이 끝난 것처럼 보이고(상태 칩·요청 [중단] 없음 — 12-01 사용자 지적으로 "답 끝남 · 백그라운드 n개" 칩을 뺌) Claude 프로세스와 stdin 은 살려 둔다 |
 | B2 | 그동안 보낸 Claude 메시지는 **누가 보냈든** 대기 없이 살아 있는 Claude 에 바로 넣는다(그 Claude 는 처음 요청한 사람의 맥·구독으로 돈다). `/` 명령은 지금처럼 대기 |
 | B3 | 백그라운드 작업이 끝나 Claude 가 이어 쓴 내용은 **새 답 블록**("백그라운드 작업 끝남 · 작업 이름")으로 따로 보인다 |
 | B4 | 백그라운드 칸의 각 작업에 **[중단]** — 요청한 사람·방장만. Claude Code 제어 요청 `stop_task` 로 멈춘다 |
-| B5 | 작업을 누르면 **상세 창** — 방 사람 모두. 종류(명령·서브에이전트·기타), 전체 명령/지시문, 상태, 지난 시간, 지금까지의 출력(`get_task_output`, 실행 중인 맥에서 읽음) |
+| B5 | 작업을 누르면 **상세 창** — 방 사람 모두. 종류(명령·서브에이전트·기타), 전체 명령/지시문, 상태, 지난 시간, 지금까지의 출력(`get_task_output`, 실행 중인 맥에서 읽음. 셸·Monitor 만 받고 서브에이전트는 "no shell or Monitor task" 오류라 서브에이전트는 요청하지 않고 안내만 — 12-01 실측) |
 
 실측(11-30, 임시 폴더·haiku): `-p --input-format stream-json` 실행 중 stdin 에 `{"type":"control_request","request_id":"…","request":{"subtype":"stop_task","task_id":"…"}}` → `control_response success`, 0.5초 뒤 `task_notification status:"stopped"`. `get_task_output` → `{output, total_bytes, truncated}`.
 
@@ -49,7 +49,7 @@
 
 ### 3.4 화면(맥)
 
-- 요청 상태 줄: `running` 이고 `answeredAt` 이 있으면 "실행 중" 대신 **"답 끝남 · 백그라운드 n개"**(n = 그 요청의 살아 있는 백그라운드 수). [중단] 은 지금처럼(요청 전체 중단).
+- 요청 상태 줄: `running` 이고 `answeredAt` 이 있으면 상태 칩과 요청 [중단]을 숨긴다(작업별 [중단]은 백그라운드 칸).
 - 답 나누기: 그 요청의 이벤트 중 **본 에이전트의** `task_notification`(`owned_by_subagent` 가 아닌 것)이 `rooms_answer_done` 뒤에 오면, 거기서 새 덩어리를 시작한다. 그 덩어리는 같은 말풍선 뒤에 새 Claude 블록으로 그리고, 맨 위에 공지 "백그라운드 작업 끝남 · <작업 이름>"(상태가 `stopped`·`failed` 면 "멈춤"·"실패").
 - 백그라운드 칸(`BackgroundPanel`):
   - 진행 중 작업 줄 오른쪽에 [중단](요청자·방장에게만, 누르면 확인 없이 `stopTask`, 응답 올 때까지 "멈추는 중…").

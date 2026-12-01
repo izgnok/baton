@@ -187,8 +187,6 @@ final class RoomModel {
     var myPermission = ComposerText.defaultPermission
     /// 백그라운드 작업 칸에 보일 작업(돌고 있는 것 + 마지막 작업 요청에서 끝난 것)
     private(set) var background: [BackgroundTask] = []
-    /// 요청별 돌고 있는(ambient 아닌) 백그라운드 작업 수. 상태 줄 "답 끝남 · 백그라운드 n개"
-    private(set) var runningBackground: [Int: Int] = [:]
     /// [중단]을 눌러 응답을 기다리는 작업 id("멈추는 중…")
     private(set) var stopping: Set<String> = []
     var tab: String
@@ -532,7 +530,6 @@ final class RoomModel {
         // 답 블록은 놓일 말풍선(anchor) 아래에 붙인다. anchor 가 목록에 없으면 실행한 요청 아래로
         var blocksAfter: [Int: [ChatItem]] = [:]
         var bgPerRequest: [[BackgroundTask]] = []
-        var bgRunning: [Int: Int] = [:]
         for m in requests {
             let list = BackgroundTasks.build((events[m.id] ?? []).flatMap(\.run), requestRunning: m.status == "running").map { t -> BackgroundTask in
                 var t = t
@@ -540,7 +537,6 @@ final class RoomModel {
                 return t
             }
             bgPerRequest.append(list)
-            bgRunning[m.id] = list.filter { $0.running && !$0.ambient }.count
             for (anchor, block) in claudeBlocks(m, events[m.id] ?? []) {
                 blocksAfter[byId[anchor] == nil ? m.id : anchor, default: []].append(block)
             }
@@ -568,7 +564,6 @@ final class RoomModel {
         items = out
         let bg = BackgroundTasks.visible(perRequest: bgPerRequest)
         if bg != background { background = bg }
-        if bgRunning != runningBackground { runningBackground = bgRunning }
         if follow { version += 1 }
     }
 

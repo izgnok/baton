@@ -94,6 +94,10 @@ import Testing
         #expect(u.map(\.kind) == [.bgEnd(id: "b", status: .stopped)])
         #expect(BackgroundTask(id: "x", name: "", agent: false, startedAt: 0, type: "local_bash").kindLabel == "명령")
         #expect(BackgroundTask(id: "x", name: "", agent: false, startedAt: 0, type: "monitor_ws").kindLabel == "기타")
+        // 서브에이전트는 get_task_output 이 거절하므로 출력 읽기 대상이 아니다
+        #expect(BackgroundTask(id: "x", name: "", agent: true, startedAt: 0, type: "local_agent").outputReadable == false)
+        #expect(BackgroundTask(id: "x", name: "", agent: true, startedAt: 0).outputReadable == false)
+        #expect(BackgroundTask(id: "x", name: "", agent: false, startedAt: 0, type: "local_bash").outputReadable)
     }
 
     @Test func ambientTaskStaysListed() throws {
@@ -111,10 +115,8 @@ import Testing
         #expect(sub.map(\.kind).contains(.bgEnd(id: "bm4")))
     }
 
-    @Test func answerDoneAndText() throws {
+    @Test func answerDone() throws {
         #expect(try parse(#"{"type":"rooms_answer_done"}"#).map(\.kind) == [.answerDone])
-        #expect(BackgroundTasks.answeredText(running: 2) == "답 끝남 · 백그라운드 2개")
-        #expect(BackgroundTasks.answeredText(running: 0) == "답 끝남")
     }
 
     @Test func noticeTextByStatus() {
