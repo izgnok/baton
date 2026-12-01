@@ -47,3 +47,12 @@ test('listRooms 의 lastActivityAt: 마지막 메시지 시각, 메시지가 없
   for (const t of [200, 300]) db.prepare("INSERT INTO messages (room_id, user_id, kind, body, created_at) VALUES (1, ?, 'chat', 'x', ?)").run(u, t);
   assert.equal(listRooms(db, u)[0].lastActivityAt, 300);
 });
+
+test('파일 DB 는 WAL 모드로 열린다(메모리 DB 는 그대로)', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'baton-db-'));
+  try {
+    const db = openDb(path.join(dir, 'rooms.db'));
+    assert.equal(db.prepare('PRAGMA journal_mode').get().journal_mode, 'wal');
+    db.close();
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});

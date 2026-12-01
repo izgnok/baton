@@ -80,7 +80,7 @@ function putStream(url, source, token) {
  * 서버 웹소켓 클라이언트. 끊기면 자동 재연결하고, 인증 실패는 재연결하지 않는다
  * @param {{serverUrl: string, token: string, WebSocketImpl?: typeof WebSocket, backoffMs?: number[]}} opts
  */
-export function createServerClient({ serverUrl, token, WebSocketImpl = WebSocket, backoffMs = [1000, 2000, 4000, 8000] }) {
+export function createServerClient({ serverUrl, token, WebSocketImpl = WebSocket, backoffMs = [100, 250, 500, 1000, 2000, 4000, 8000] }) {
   const base = trim(serverUrl);
   const wsUrl = `${base.replace(/^http/, 'ws')}/ws`;
   const waits = new Map(); // id → {res, rej}
@@ -92,6 +92,7 @@ export function createServerClient({ serverUrl, token, WebSocketImpl = WebSocket
   let attempt = 0;
   let nextId = 1;
   let timer = null;
+  let lastTry = 0;
   let lastStatus;
 
   const emit = (type, payload) => {
@@ -126,6 +127,8 @@ export function createServerClient({ serverUrl, token, WebSocketImpl = WebSocket
 
   function connect() {
     if (closed) return;
+    timer = null;
+    lastTry = Date.now();
     const socket = new WebSocketImpl(wsUrl);
     ws = socket;
     socket.on('error', () => {}); // 실패는 close 에서 처리한다
@@ -251,27 +254,36 @@ export function createServerClient({ serverUrl, token, WebSocketImpl = WebSocket
     },
   };
 
+  // 재연결 대기 중에 요청이 오면 타이머를 당겨 바로 시도한다(직전 시도와 첫 대기만큼은 띄운다 — 서버가 죽어 있을 때 폭주 방지)
+  function waitConnected() {
+    if (connected) return Promise.resolve();
+    if (closed || authFailed) return Promise.reject(new Error('DISCONNECTED'));
+    if (timer && Date.now() - lastTry >= backoffMs[0]) { clearTimeout(timer); connect(); }
+    // 연결 중(로그인 직후·재연결 중)이면 5초까지 기다린다
+    return new Promise((resolve, reject) => {
+      const set = listeners.get('status') ?? new Set();
+      listeners.set('status', set);
+      const onStatus = (s) => {
+        if (!s.connected) return;
+        clearTimeout(t);
+        set.delete(onStatus);
+        resolve();
+      };
+      const t = setTimeout(() => { set.delete(onStatus); reject(new Error('DISCONNECTED')); }, 5000);
+      set.add(onStatus);
+    });
+  }
+
   connect();
 
   return {
     http,
     get connected() { return connected; },
+    /** 연결될 때까지 기다린다(이미 연결됐으면 바로). 5초 안에 안 붙으면 DISCONNECTED */
+    waitConnected,
     request(type, payload = {}) {
       if (connected) return rawRequest(ws, type, payload);
-      if (closed || authFailed) return Promise.reject(new Error('DISCONNECTED'));
-      // 연결 중(로그인 직후·재연결 중)이면 5초까지 기다렸다가 보낸다
-      return new Promise((resolve, reject) => {
-        const set = listeners.get('status') ?? new Set();
-        listeners.set('status', set);
-        const onStatus = (s) => {
-          if (!s.connected) return;
-          clearTimeout(t);
-          set.delete(onStatus);
-          rawRequest(ws, type, payload).then(resolve, reject);
-        };
-        const t = setTimeout(() => { set.delete(onStatus); reject(new Error('DISCONNECTED')); }, 5000);
-        set.add(onStatus);
-      });
+      return waitConnected().then(() => rawRequest(ws, type, payload));
     },
     /** 서버 알림 구독. 'status' 는 {connected}, '*' 는 모든 알림. 해제 함수를 돌려준다 */
     on(type, fn) {

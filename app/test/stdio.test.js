@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { PassThrough } from 'node:stream';
-import { createStdioServer } from '../main/stdio.js';
+import { createStdioServer, addConnectWait } from '../main/stdio.js';
 
 // 입력·출력 스트림과 출력 줄 모으기
 function setup(handlers = {}, opts = {}) {
@@ -78,5 +78,12 @@ test('stdio: slowMs 이상 걸린 호출만 처리·보내기 시간과 크기�
   t.input.write('{"id":1,"call":"fast"}\n{"id":2,"call":"slow"}\n');
   await t.until(2);
   assert.equal(t.logs.length, 1);
-  assert.match(t.logs[0], /^느린 호출 slow 처리 \d+ms · 보내기 \d+ms · 0\.0MB$/);
+  assert.match(t.logs[0], /^\d\d:\d\d:\d\d 느린 호출 slow 처리 \d+ms · 보내기 \d+ms · 0\.0MB$/);
+});
+
+test('stdio: 느린 호출에 서버 연결을 기다린 시간이 같이 남는다', async () => {
+  const t = setup({ waiting: async () => { addConnectWait(1500); await new Promise((r) => setTimeout(r, 40)); } }, { slowMs: 30 });
+  t.input.write('{"id":1,"call":"waiting"}\n');
+  await t.until(1);
+  assert.match(t.logs[0], /^\d\d:\d\d:\d\d 느린 호출 waiting .* · 연결 대기 1500ms$/);
 });

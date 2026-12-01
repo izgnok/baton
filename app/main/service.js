@@ -24,14 +24,21 @@ import { syncRepoCode, updateRoomRef } from './runner/codeSync.js';
 import { snapshot as stateSnapshot } from './runner/codeState.js';
 import { createRoomTools } from './roomTools.js';
 import { createSideChats } from './sideChat.js';
+import { addConnectWait } from './stdio.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
 /**
  * 화면(Swift 앱)과 무관한 앱 로직. 코어(core.js)가 stdio 로 감싼다. 화면 알림은 emit, 업데이트 후 다시 켜기는 relaunch 로 밖에 맡긴다
- * @param {{emit: (event: string, payload: any) => void, relaunch: () => void}} p
+ * pathReady: 로그인 셸 PATH 를 받으면 끝나는 약속(env.js fixPath). git·claude 같은 자식 프로세스를 띄울 수 있는 길
+ * (화면 호출·서버 알림·시작 때 백그라운드 작업·창 포커스)은 모두 이 약속 뒤에 돈다. 주면 PATH_FREE 목록 밖 호출만 기다리고, 안 주면 기다리지 않는다
+ * @param {{emit: (event: string, payload: any) => void, relaunch: () => void, pathReady?: Promise<unknown>}} p
  */
-export function createService({ emit, relaunch }) {
+export function createService({ emit, relaunch, pathReady }) {
+  let pathOk = !pathReady;
+  pathReady?.then(() => { pathOk = true; }, () => { pathOk = true; });
+  // PATH 가 확정되기 전에도 돌려도 되는 것만 감싸지 않는다. 오는 순서는 유지한다(then 은 등록 순서대로 돈다)
+  const afterPath = (fn) => (...a) => (pathOk ? fn(...a) : pathReady.then(() => fn(...a)));
   let config;
   let client = null;
   let updater = null;
@@ -45,9 +52,15 @@ export function createService({ emit, relaunch }) {
 
   const toRenderer = (channel, payload) => emit(channel, payload);
 
-  function req(type, payload) {
-    if (!client) return Promise.reject(new Error('NOT_LOGGED_IN'));
-    return client.request(type, payload);
+  async function req(type, payload) {
+    const c = client;
+    if (!c) throw new Error('NOT_LOGGED_IN');
+    if (!c.connected) { // 연결을 기다린 시간을 느린 호출 기록에 남긴다
+      const t0 = performance.now();
+      await c.waitConnected();
+      addConnectWait(performance.now() - t0);
+    }
+    return c.request(type, payload);
   }
 
   // 방 상태만 필요할 때(최근 기록 본문 없이)
@@ -187,7 +200,7 @@ export function createService({ emit, relaunch }) {
       toRenderer('conn:status', s);
       if (s.connected) getServerCommit(config.serverUrl).then((commit) => updater?.setServerCommit(commit)).catch(() => {});
     });
-    c.on('*', (m) => {
+    c.on('*', afterPath((m) => {
       if (m.type === MSG.ROOM_STATE) {
         const roomId = m.state.room.id;
         const names = (s) => JSON.stringify(s?.repos.map((r) => [r.id, r.name]));
@@ -210,7 +223,7 @@ export function createService({ emit, relaunch }) {
       if (m.type === MSG.RUN_INJECT) return void handleInject(m);
       if (m.type === MSG.RUN_CONTROL) return void handleControl(m);
       toRenderer('rooms:event', m);
-    });
+    }));
   }
 
   // 레포를 연결하고, 그 위쪽의 CLAUDE.md·.claude 폴더를 함께 읽는 폴더에 넣는다
@@ -729,6 +742,11 @@ export function createService({ emit, relaunch }) {
       if (!openableDir(p)) throw new Error('FORBIDDEN');
       return { path: path.resolve(p) };
     },
+    // 공유 폴더 동기화를 기다리지 않고 공유 파일 목록만 받는다
+    listSharedManifest: async ({ roomId }) => {
+      if (!client) throw new Error('NOT_LOGGED_IN');
+      return client.http.getManifest(roomId);
+    },
     listShared: async ({ roomId }) => {
       if (!client) throw new Error('NOT_LOGGED_IN');
       await syncShared(roomId).catch((e) => console.error('공유 파일 받기 실패', e));
@@ -780,7 +798,12 @@ export function createService({ emit, relaunch }) {
     for (const k of ['roomId', 'repoId', 'requestId']) if (out[k] != null) out[k] = Number(out[k]);
     return out;
   };
-  const wrapped = Object.fromEntries(Object.entries(handlers).map(([name, fn]) => [name, (a = {}) => fn(ids(a))]));
+  // 자식 프로세스를 안 띄우는 것만 PATH 를 기다리지 않는다(설정·목록 읽기, 서버로 보내기, 승인 답)
+  const PATH_FREE = new Set(['getConfig', 'getUsage', 'listReadDirs', 'mcpCached', 'listRooms', 'loadOlder', 'listSharedManifest', 'answerApproval']);
+  const wrapped = Object.fromEntries(Object.entries(handlers).map(([name, fn]) => {
+    const run = (a = {}) => fn(ids(a));
+    return [name, PATH_FREE.has(name) ? run : afterPath(run)];
+  }));
 
   // 캡처 모드는 설정을 읽기 전에 임시 BATON_HOME 을 잡아 둬야 한다(호출 쪽 몫)
   async function start({ capture = false } = {}) {
@@ -794,22 +817,22 @@ export function createService({ emit, relaunch }) {
       appCommit: process.env.BATON_APP_COMMIT || null, // 맥 앱이 넘겨 준 빌드 커밋
     });
     const background = !capture && !process.env.BATON_NO_BACKGROUND; // 테스트 등에서 BATON_NO_BACKGROUND=1 이면 바깥을 건드리는 작업을 돌리지 않는다
-    if (background) updater.start();
-    connectClient();
-    if (background) {
+    connectClient(); // 서버 연결은 PATH 를 기다리지 않는다
+    if (background) afterPath(() => {
+      updater.start();
       refreshUsage();
       setInterval(refreshUsage, 5 * 60 * 1000).unref();
       // Claude Code 를 최신으로: 시작 10초 뒤, 그 뒤 6시간마다(새 모델은 새 버전을 요구한다)
       setTimeout(() => updateClaude('auto'), 10000).unref();
       setInterval(() => updateClaude('auto'), 6 * 60 * 60 * 1000).unref();
       rescan().catch((e) => console.error('레포 찾기 실패', e)); // 저장된 목록을 먼저 쓰고 백그라운드에서 다시 찾는다
-    }
+    })();
   }
 
   const stop = () => { for (const ac of runs.values()) ac.abort(); sharedSync.close(); };
 
   // 창이 다시 앞으로 왔을 때(터미널에서 clone 하고 돌아왔을 때 등)
-  const onFocus = () => { rescanIfMissing(); refreshUsage(); };
+  const onFocus = afterPath(() => { rescanIfMissing(); refreshUsage(); });
 
   return { handlers: wrapped, start, stop, onFocus, getClient: () => client };
 }

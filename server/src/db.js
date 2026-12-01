@@ -94,6 +94,7 @@ CREATE TABLE IF NOT EXISTS room_places (
 export function openDb(path) {
   if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
   const db = new DatabaseSync(path);
+  db.exec('PRAGMA journal_mode = WAL'); // ':memory:' 는 무시된다. 복사·백업은 -wal·-shm 까지 같이
   db.exec('PRAGMA foreign_keys = ON');
   db.exec(SCHEMA);
   // 옛 DB 에 없는 칸은 데이터를 둔 채 덧붙인다

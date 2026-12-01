@@ -113,6 +113,48 @@ test('서버가 끊겼다 돌아오면 재연결하고, 끊긴 동안 request �
   assert.deepEqual((await A.request(MSG.ROOM_LIST)).rooms, []);
 });
 
+test('서버가 늦게 떠도 기본 백오프로 첫 연결이 1초 안에 붙는다', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rooms-late-'));
+  const probe = await startServer({ port: 0, dataDir: dir });
+  const port = probe.port;
+  const a = await signup(`http://localhost:${port}`, { email: 'late@x.com', password: 'password1', name: 'late' });
+  await probe.close();
+  const c = createServerClient({ serverUrl: `http://localhost:${port}`, token: a.token }); // backoffMs 기본값
+  clients.push(c);
+  const t0 = Date.now();
+  await new Promise((r) => setTimeout(r, 300)); // 그동안 첫 시도는 이미 실패했다
+  const late = await startServer({ port, dataDir: dir });
+  try {
+    await untilStatus(c, (s) => s.connected, 3000);
+    assert.ok(Date.now() - t0 < 1000, `연결까지 ${Date.now() - t0}ms`);
+  } finally {
+    c.close();
+    await late.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('재연결을 오래 기다리는 중 request 가 오면 대기를 당겨 바로 연결한다', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rooms-pull-'));
+  const probe = await startServer({ port: 0, dataDir: dir });
+  const port = probe.port;
+  const a = await signup(`http://localhost:${port}`, { email: 'pull@x.com', password: 'password1', name: 'pull' });
+  await probe.close();
+  const c = createServerClient({ serverUrl: `http://localhost:${port}`, token: a.token, backoffMs: [50, 60000] });
+  clients.push(c);
+  await new Promise((r) => setTimeout(r, 200)); // 첫 시도 실패 → 다음은 60초 뒤
+  const late = await startServer({ port, dataDir: dir });
+  try {
+    const t0 = Date.now();
+    assert.deepEqual((await c.request(MSG.ROOM_LIST)).rooms, []);
+    assert.ok(Date.now() - t0 < 2000, `${Date.now() - t0}ms`);
+  } finally {
+    c.close();
+    await late.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('getServerCommit: 서버 /version 의 commit, 못 읽으면 null', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rooms-ver-'));
   const s2 = await startServer({ port: 0, dataDir: dir, commit: 'abc1234' });
