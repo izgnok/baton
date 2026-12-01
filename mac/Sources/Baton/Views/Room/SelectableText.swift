@@ -168,14 +168,15 @@ struct SelectableText: NSViewRepresentable {
         tv.isVerticallyResizable = false
         tv.isHorizontallyResizable = false
         tv.linkTextAttributes = [.foregroundColor: NSColor(linkColor), .underlineStyle: NSUnderlineStyle.single.rawValue, .cursor: NSCursor.pointingHand]
-        tv.textStorage?.setAttributedString(text)
+        if !wraps { tv.textContainer?.containerSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: .greatestFiniteMagnitude) }
+        tv.setText(text)
         tv.setContentHuggingPriority(.defaultLow, for: .horizontal)
         update(tv)
         return tv
     }
 
     func updateNSView(_ tv: PickTextView, context: Context) {
-        if !(tv.textStorage?.isEqual(to: text) ?? false) { tv.textStorage?.setAttributedString(text) }
+        if !(tv.textStorage?.isEqual(to: text) ?? false) { tv.setText(text) }
         update(tv)
     }
 
@@ -187,21 +188,18 @@ struct SelectableText: NSViewRepresentable {
 
     static func dismantleNSView(_ tv: PickTextView, coordinator: ()) { tv.attach(selection: nil, key: nil) }
 
+    /// 그려 둔 배치는 건드리지 않고 글만으로 잰다. SwiftUI 는 한 뷰에 여러 폭으로 묻기 때문에 폭별로 기억한다(글이 바뀌면 비움)
     func sizeThatFits(_ proposal: ProposedViewSize, nsView tv: PickTextView, context: Context) -> CGSize? {
-        guard let lm = tv.layoutManager, let tc = tv.textContainer else { return nil }
+        guard let text = tv.textStorage else { return nil }
         let proposed = proposal.width ?? 400
-        let width = max(1, proposed.isFinite ? proposed : 400)
-        // 재는 동안만 폭을 바꾸고 화면에 그린 폭으로 되돌린다
-        let shown = tc.containerSize
-        tc.containerSize = NSSize(width: wraps ? width : .greatestFiniteMagnitude, height: .greatestFiniteMagnitude)
-        lm.ensureLayout(for: tc)
-        let used = lm.usedRect(for: tc)
-        if tv.bounds.width > 0, shown != tc.containerSize, wraps { tc.containerSize = shown }
-        if hug, wraps, let text = tv.textStorage { // 말풍선: 실제 글 폭(줄 조각 폭은 칸 폭이라 못 쓴다)
-            let tight = text.boundingRect(with: NSSize(width: width, height: .greatestFiniteMagnitude), options: [.usesLineFragmentOrigin, .usesFontLeading])
-            return CGSize(width: min(width, ceil(tight.width) + 1), height: ceil(used.height))
-        }
-        return CGSize(width: wraps ? width : ceil(used.width) + 1, height: ceil(used.height))
+        let width = wraps ? max(1, proposed.isFinite ? proposed : 400) : .greatestFiniteMagnitude
+        let key = wraps ? Int(width * 2) : -1
+        if let s = tv.sizeCache[key] { return s }
+        let r = text.boundingRect(with: NSSize(width: width, height: .greatestFiniteMagnitude), options: [.usesLineFragmentOrigin, .usesFontLeading])
+        let w = wraps && !hug ? width : min(width, ceil(r.width) + 1)
+        let size = CGSize(width: w, height: max(1, ceil(r.height)))
+        tv.sizeCache[key] = size
+        return size
     }
 }
 
@@ -211,9 +209,17 @@ final class PickTextView: NSTextView {
     var onOpen: ((URL) -> Void)?
     private(set) weak var selection: ChatSelection?
     private(set) var key: SelKey?
+    /// 폭(×2) → 잰 크기. 줄바꿈 없는 조각은 -1
+    var sizeCache: [Int: CGSize] = [:]
+
+    func setText(_ text: NSAttributedString) {
+        textStorage?.setAttributedString(text)
+        sizeCache = [:]
+    }
 
     func attach(selection: ChatSelection?, key: SelKey?) {
-        if self.selection !== selection || self.key != key { self.selection?.unregister(self) }
+        guard self.selection !== selection || self.key != key else { return }
+        self.selection?.unregister(self)
         self.selection = selection
         self.key = key
         if let selection, key != nil { selection.register(self) }

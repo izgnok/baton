@@ -21,14 +21,16 @@ final class ChatSelection {
 
     // MARK: 조각
 
+    /// 뷰만 기억한다(글은 고른 글이 필요할 때 읽는다)
     func register(_ v: PickTextView) {
         guard let k = v.key else { return }
         views[k] = WeakView(view: v)
-        texts[k] = v.plainText
     }
 
+    /// 화면에서 사라지는 조각은 글을 남겨 둔다(화면 밖까지 고른 글에 넣으려고)
     func unregister(_ v: PickTextView) {
         guard let k = v.key, views[k]?.view === v else { return }
+        texts[k] = v.plainText
         views[k] = nil
     }
 
