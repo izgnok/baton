@@ -7,6 +7,7 @@ export const MSG = Object.freeze({
   ROOM_JOIN: 'room.join',
   ROOM_LEAVE: 'room.leave',
   ROOM_OPEN: 'room.open',
+  ROOM_STATE_GET: 'room.state_get', // 방 상태만(메시지 본문 없이) 불러오기
   ROOM_HISTORY: 'room.history', // 이 id 보다 오래된 메시지 더 불러오기
   ROOM_STATE: 'room.state',
   ROOM_RENAME: 'room.rename',

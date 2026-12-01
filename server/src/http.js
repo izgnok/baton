@@ -1,5 +1,6 @@
 import { signup, login, userByToken } from './auth.js';
 import { isMember, ownRunningRequest, listCodeParts } from './rooms.js';
+import { createLimiter } from './limiter.js';
 
 const MAX_BODY = 1024 * 1024;
 
@@ -37,13 +38,17 @@ function readJson(req, res) {
  * @param {{db: import('node:sqlite').DatabaseSync, files: ReturnType<typeof import('./files.js').createFileStore>, commit?: string|null,
  *   onSharedChanged?: (roomId: number, userId: number) => void}} deps onSharedChanged: 공유 파일이 바뀐 것을 방에 알린다(웹소켓 쪽)
  */
-export function createHttpHandler({ db, files, commit = null, onSharedChanged = () => {} }) {
+export function createHttpHandler({ db, files, commit = null, onSharedChanged = () => {}, loginLimiter = createLimiter() }) {
   async function auth(req, res, isSignup) {
     const body = await readJson(req, res);
     if (!body) return;
+    // 로그인 실패가 쌓인 이메일·접속 주소는 비밀번호 해시를 계산하기 전에 막는다
+    const keys = [`email:${String(body.email ?? '').trim().toLowerCase().slice(0, 200)}`, `addr:${req.socket.remoteAddress}`];
+    if (!isSignup && loginLimiter.blocked(...keys)) return fail(res, 429, 'TOO_MANY_ATTEMPTS');
     try {
-      send(res, 200, isSignup ? signup(db, body) : login(db, body));
+      send(res, 200, isSignup ? await signup(db, body) : await login(db, body));
     } catch (e) {
+      if (e.message === 'BAD_CREDENTIALS') loginLimiter.fail(...keys);
       fail(res, e.message === 'BAD_CREDENTIALS' ? 401 : 400, e.message);
     }
   }
@@ -87,23 +92,24 @@ export function createHttpHandler({ db, files, commit = null, onSharedChanged = 
     }
   }
 
-  // 코드 묶음 업로드: 본문은 메모리에 모으지 않고 스트림으로 저장한다(readJson 의 크기 제한과 무관)
-  async function codeUpload(req, res, url, m) {
+  // 요청자의 실행 중 요청에 딸린 업로드: 본문은 메모리에 모으지 않고 스트림으로 저장한다(readJson 의 크기 제한과 무관).
+  // 코드 묶음(receiveBundle)·대화 원본(receiveTranscript) 공통. max 는 읽기 전에 content-length 로 거르는 상한, tooBig 은 상한 초과 오류 이름
+  async function runUpload(req, res, url, m, { max, receive, tooBig }) {
     const token = /^Bearer (.+)$/.exec(req.headers.authorization ?? '')?.[1];
     const user = token && userByToken(db, token);
     if (!user) return fail(res, 401, 'UNAUTHENTICATED');
     let own;
     try { own = ownRunningRequest(db, user.id, url.searchParams.get('requestId')); } catch { return fail(res, 403, 'FORBIDDEN'); }
     if (own.roomId !== Number(m[1])) return fail(res, 403, 'FORBIDDEN');
-    if (Number(req.headers['content-length']) > files.maxBundle) return fail(res, 413, 'BUNDLE_TOO_BIG'); // 읽기 전에 거른다
+    if (Number(req.headers['content-length']) > max) return fail(res, 413, tooBig); // 읽기 전에 거른다
     try {
       files.purgeOldUploads(own.roomId);
-      send(res, 200, await files.receiveBundle(own.roomId, req));
+      send(res, 200, await receive(own.roomId, req));
     } catch (e) {
       if (!res.writable) return; // 업로드 중 끊김: 임시 파일은 receiveBundle 이 지웠다
-      if (e.message === 'BUNDLE_TOO_BIG') {
+      if (e.message === tooBig) {
         res.setHeader('connection', 'close');
-        return fail(res, 413, 'BUNDLE_TOO_BIG');
+        return fail(res, 413, tooBig);
       }
       if (e.message === 'INVALID_INPUT') return fail(res, 400, 'INVALID_INPUT');
       if (req.destroyed) return; // 끊김
@@ -111,6 +117,10 @@ export function createHttpHandler({ db, files, commit = null, onSharedChanged = 
       fail(res, 500, 'INTERNAL');
     }
   }
+  const codeUpload = (req, res, url, m) => runUpload(req, res, url, m,
+    { max: files.maxBundle, receive: (roomId, body) => files.receiveBundle(roomId, body), tooBig: 'BUNDLE_TOO_BIG' });
+  const transcriptUpload = (req, res, url, m) => runUpload(req, res, url, m,
+    { max: files.maxTranscript, receive: (roomId, body) => files.receiveTranscript(roomId, body), tooBig: 'TRANSCRIPT_TOO_BIG' });
 
   // 공유 파일 업로드: 본문은 메모리에 모으지 않고 스트림으로 저장한다. force=1 이면 충돌 검사 없이 덮는다
   async function sharedUpload(req, res, url, m) {
@@ -143,6 +153,8 @@ export function createHttpHandler({ db, files, commit = null, onSharedChanged = 
     if (req.method === 'GET' && url.pathname === '/version') return send(res, 200, { commit });
     const up = /^\/rooms\/(\d+)\/code-upload$/.exec(url.pathname);
     if (req.method === 'PUT' && up) return void codeUpload(req, res, url, up);
+    const tu = /^\/rooms\/(\d+)\/transcript-upload$/.exec(url.pathname);
+    if (req.method === 'PUT' && tu) return void transcriptUpload(req, res, url, tu);
     const su = /^\/rooms\/(\d+)\/shared-upload$/.exec(url.pathname);
     if (req.method === 'PUT' && su) return void sharedUpload(req, res, url, su);
     const m = /^\/rooms\/(\d+)\/(?:(transcript|shared-manifest|shared)|code\/(\d+)(?:\/(\d+))?)$/.exec(url.pathname);

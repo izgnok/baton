@@ -128,17 +128,12 @@ test('방·채팅·@claude·실행 결과·파일·삭제 전체 흐름', async 
   const ap = await timeout(apP);
   assert.deepEqual([ap.state, ap.toolName, ap.userName], ['pending', 'Bash', 'alice']);
 
-  // finish 입력 검사, 성공
-  assert.equal((await A.req(MSG.RUN_FINISH, { requestId: msg.id, transcriptVersion: 0, transcript: 5, sharedChanges: [] })).error, 'INVALID_INPUT');
-  // 세션 ID 는 다른 멤버 맥의 파일 이름이 되므로 UUID 가 아니면 거부
-  assert.equal((await A.req(MSG.RUN_FINISH, {
-    requestId: msg.id, transcriptVersion: 0, sessionId: '../../evil', transcript: '', sharedChanges: [],
-  })).error, 'INVALID_INPUT');
+  // finish 성공
   const done = await A.ok(MSG.RUN_FINISH, {
     requestId: msg.id, transcriptVersion: 0, sessionId: '11111111-2222-4333-8444-555555555555', transcript: '{"t":"한글"}\n',
     sharedChanges: [{ path: 'memory/INDEX.md', contentBase64: Buffer.from('# 목차').toString('base64') }],
   });
-  assert.deepEqual(done, { newVersion: 1 });
+  assert.deepEqual(done, { newVersion: 1, skippedRepoIds: [] });
   const tr = await get(`/rooms/${room.id}/transcript`, b.token);
   assert.equal(tr.status, 200);
   assert.equal(await tr.text(), '{"t":"한글"}\n');
@@ -154,7 +149,21 @@ test('방·채팅·@claude·실행 결과·파일·삭제 전체 흐름', async 
   assert.equal((await get(`/rooms/${room.id}/transcript`, c.token)).status, 403);
   assert.equal((await get(`/rooms/9999/transcript`, c.token)).status, 404);
 
-  // 나쁜 경로로 finish → BAD_PATH, 요청 failed(APPLY_FAILED), 대화 원본 그대로
+  // finish 입력 검사: 거부되면 그 사유로 요청이 실패한다(running 으로 남지 않는다). 다음 요청이 이어서 실행된다
+  const bads = [
+    { transcript: 5 },
+    // 세션 ID 는 다른 멤버 맥의 파일 이름이 되므로 UUID 가 아니면 거부
+    { sessionId: '../../evil', transcript: '' },
+  ];
+  for (const bad of bads) {
+    const r = await A.ok(MSG.CHAT_SEND, { roomId: room.id, text: '@claude 검사' });
+    assert.equal(r.status, 'running');
+    assert.equal((await A.req(MSG.RUN_FINISH, { requestId: r.id, transcriptVersion: 1, sharedChanges: [], ...bad })).error, 'INVALID_INPUT');
+    const st = (await B.ok(MSG.ROOM_OPEN, { roomId: room.id })).messages.find((m) => m.id === r.id);
+    assert.deepEqual([st.status, st.error], ['failed', 'INVALID_INPUT']);
+  }
+
+  // 나쁜 경로로 finish → BAD_PATH, 요청 failed(BAD_PATH), 대화 원본 그대로
   const req2 = await A.ok(MSG.CHAT_SEND, { roomId: room.id, text: '@claude 둘' });
   assert.equal(req2.status, 'running');
   const evil = await A.req(MSG.RUN_FINISH, {
@@ -163,7 +172,7 @@ test('방·채팅·@claude·실행 결과·파일·삭제 전체 흐름', async 
   });
   assert.deepEqual([evil.ok, evil.error], [false, 'BAD_PATH']);
   const after = (await B.ok(MSG.ROOM_OPEN, { roomId: room.id })).messages.find((m) => m.id === req2.id);
-  assert.deepEqual([after.status, after.error], ['failed', 'APPLY_FAILED']);
+  assert.deepEqual([after.status, after.error], ['failed', 'BAD_PATH']);
   assert.equal(await (await get(`/rooms/${room.id}/transcript`, b.token)).text(), '{"t":"한글"}\n');
 
   // 방 삭제 → B 가 알림, 폴더 삭제
@@ -813,28 +822,36 @@ test('RUN_FINISH codeStates: 조각 체인(이어 붙이기·새로 시작·어�
   await Promise.all([A.close(), B.close()]);
 });
 
-test('RUN_FINISH codeStates 입력 검사: 잘못된 값·없는 uploadId 는 INVALID_INPUT, 묶음은 그대로이고 요청은 계속 실행 중', async () => {
+test('RUN_FINISH codeStates 입력 검사: 잘못된 값·없는 uploadId 는 INVALID_INPUT, 묶음은 그대로이고 요청은 그 사유로 실패', async () => {
   const { A, B, room, run, finish, finishOk, repos, entry } = await codeRoom('cv');
   const id = await run(A);
   const repo = await A.ok(MSG.ROOM_REPO_SET, { requestId: id, remoteUrl: 'u', baseBranch: 'develop' });
   const good = await entry(A, id, repo.id, 'develop', bundleOf('x'));
   const dup = { ...good, repoId: repo.id };
+  // 검사에서 막힌 요청은 running 으로 남지 않고 INVALID_INPUT 으로 실패하며, 다음 요청이 이어서 실행된다
+  let cur = id;
+  const rejected = async (extra, label) => {
+    assert.equal((await finish(A, cur, extra)).error, 'INVALID_INPUT', label);
+    const st = (await A.ok(MSG.ROOM_OPEN, { roomId: room.id })).messages.find((m) => m.id === cur);
+    assert.deepEqual([st.status, st.error], ['failed', 'INVALID_INPUT'], label);
+    cur = await run(A);
+  };
   for (const bad of ['x', {}, [null], [{ ...good, repoId: 'a' }], [{ ...good, baseCommit: 'zz' }], [{ ...good, snapshot: '12' }],
     [{ ...good, uploadId: 7 }], [{ ...good, uploadId: '../../x' }], [{ ...good, uploadId: 'abc' }],
     [{ ...good, uploadId: 'f'.repeat(32) }], // 형식은 맞지만 올라온 적 없음
     [{ ...good, prevSnapshot: undefined }], [{ ...good, prevSnapshot: 'zz' }], [{ ...good, prevSnapshot: 5 }],
     [{ ...good, snapshot: null }], [{ ...good, uploadId: null }], [good, dup], // 같은 uploadId 두 번
     [good, { ...good, repoId: 'a' }]]) { // 앞 항목이 좋아도 하나라도 나쁘면 아무것도 안 옮긴다
-    assert.equal((await finish(A, id, { codeStates: bad })).error, 'INVALID_INPUT', JSON.stringify(bad));
+    await rejected({ codeStates: bad }, JSON.stringify(bad));
   }
-  assert.equal((await finish(A, id, { promotedRepoIds: ['1'] })).error, 'INVALID_INPUT');
-  assert.equal((await finish(A, id, { promotedRepoIds: 'x' })).error, 'INVALID_INPUT');
+  await rejected({ promotedRepoIds: ['1'] });
+  await rejected({ promotedRepoIds: 'x' });
   assert.equal(fs.existsSync(partFileOf(room.id, repo.id)), false);
   assert.equal((await repos())[0].code, null);
   assert.equal(uploadsOf(room.id).length, 1); // 올린 파일은 아직 그대로
 
-  // 실패한 뒤에도 요청은 실행 중이라 올려 둔 묶음으로 끝낼 수 있다
-  await finishOk(A, id, { codeStates: [good] });
+  // 올려 둔 묶음은 그대로라 다음 요청으로 끝낼 수 있다
+  await finishOk(A, cur, { codeStates: [good] });
   assert.equal((await repos())[0].code.size, bundleOf('x').length);
   assert.deepEqual(uploadsOf(room.id), []); // 묶음 파일로 옮겨져 임시 파일은 없다
   await Promise.all([A.close(), B.close()]);

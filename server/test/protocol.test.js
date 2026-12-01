@@ -21,5 +21,6 @@ test('parseClaudeMention', () => {
 test('MSG 는 동결되어 있고 값이 맞다', () => {
   assert.ok(Object.isFrozen(MSG));
   assert.equal(MSG.RUN_HEARTBEAT, 'run.heartbeat');
+  assert.equal(MSG.ROOM_STATE_GET, 'room.state_get');
   assert.equal(MSG.REQUEST_RETRY, 'request.retry');
 });

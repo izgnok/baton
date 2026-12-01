@@ -114,5 +114,8 @@ export function openDb(path) {
   if (!repoCols.has('work_branch')) db.exec("ALTER TABLE room_repos ADD COLUMN work_branch TEXT NOT NULL DEFAULT ''");
   if (!repoCols.has('origin_branch')) db.exec('ALTER TABLE room_repos ADD COLUMN origin_branch TEXT');
   db.exec('UPDATE room_repos SET origin_branch = base_branch WHERE origin_branch IS NULL');
+  // 방 대화 조회·방 목록의 마지막 활동·방별 대기열 조회용. (room_id, created_at) 은 id 순 페이지 조회를 느리게 만들어 쓰지 않는다
+  db.exec(`CREATE INDEX IF NOT EXISTS messages_room_id ON messages (room_id, id);
+    CREATE INDEX IF NOT EXISTS messages_requests ON messages (room_id, status) WHERE kind = 'claude_request';`);
   return db;
 }

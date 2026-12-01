@@ -5,14 +5,14 @@ import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { openDb } from '../src/db.js';
-import { signup } from '../src/auth.js';
+import { addUser } from './helpers.js';
 import * as R from '../src/rooms.js';
 
 function setup(n = 3) {
   const db = openDb(':memory:');
   const ids = [];
   for (let i = 0; i < n; i++) {
-    ids.push(signup(db, { email: `u${i}@x.com`, password: 'password1', name: `u${i}` }).user.id);
+    ids.push(addUser(db, `u${i}@x.com`, `u${i}`).user.id);
   }
   return { db, ids };
 }

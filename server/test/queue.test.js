@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { MSG } from '@baton/shared/protocol.js';
 import { openDb } from '../src/db.js';
-import { signup } from '../src/auth.js';
+import { addUser } from './helpers.js';
 import { createRoom, joinRoom } from '../src/rooms.js';
 import { createQueue } from '../src/queue.js';
 
@@ -10,7 +10,7 @@ function setup(n = 3) {
   const db = openDb(':memory:');
   const users = [];
   for (let i = 0; i < n; i++) {
-    users.push(signup(db, { email: `u${i}@x.com`, password: 'password1', name: `u${i}` }).user.id);
+    users.push(addUser(db, `u${i}@x.com`, `u${i}`).user.id);
   }
   const room = createRoom(db, users[0], { name: '방' });
   for (const u of users.slice(1)) joinRoom(db, u, { inviteCode: room.inviteCode });
@@ -46,7 +46,7 @@ test('postMessage 판정', () => {
   assert.equal(chat.kind, 'chat');
   assert.equal(chat.body, ' 이메일 a@claude.com ');
   assert.throws(() => q.postMessage(a, room.id, '   '), { message: 'INVALID_INPUT' });
-  const outsider = signup(db, { email: 'o@x.com', password: 'password1', name: 'o' }).user.id;
+  const outsider = addUser(db, 'o@x.com', 'o').user.id;
   assert.throws(() => q.postMessage(outsider, room.id, '안녕'), { message: 'FORBIDDEN' });
   assert.throws(() => q.listMessages(outsider, room.id), { message: 'FORBIDDEN' });
 });
@@ -130,15 +130,20 @@ test('finish 성공: 버전 +1, sessionId 저장, done, apply 호출', () => {
   assert.equal(db.prepare('SELECT claude_session_id AS s FROM rooms').get().s, 's1');
 });
 
-test('실행 중 onLeave: running 유지, 그 사람의 queued 는 held(LEFT)', () => {
-  const { users: [a, b], room, q, status } = setup();
+test('onLeave: 그 사람의 running 은 실패(LEFT)·중단 알림, queued 는 held(LEFT), 남의 요청이 이어서 실행된다', () => {
+  const { users: [a, b], room, env, q, status } = setup();
   const r1 = q.postMessage(a, room.id, '@claude 하나');
   const r2 = q.postMessage(a, room.id, '@claude 둘');
   const r3 = q.postMessage(b, room.id, '@claude 셋');
   q.onLeave(a, room.id);
-  assert.deepEqual(status(r1.id), ['running', null]);
+  assert.deepEqual(status(r1.id), ['failed', 'LEFT']);
+  assert.deepEqual(env.cancels, [{ userId: a, requestId: r1.id }]);
   assert.deepEqual(status(r2.id), ['held', 'LEFT']);
-  assert.deepEqual(status(r3.id), ['queued', null]);
+  assert.deepEqual(status(r3.id), ['running', null]); // 나간 사람의 요청이 막지 않는다
+  assert.equal(env.dispatches.at(-1).runStart.requestId, r3.id);
+  // 다른 방이나 다른 사람의 running 은 건드리지 않는다
+  q.onLeave(a, room.id);
+  assert.deepEqual(status(r3.id), ['running', null]);
 });
 
 test('chatsSince: 마지막 done 요청 이후, 이 요청 이전의 채팅만', () => {
@@ -254,7 +259,7 @@ test('pageMessages: beforeId 로 이전 페이지·hasMore, 멤버만', () => {
   const p3 = q.pageMessages(a, room.id, { limit: 2, beforeId: p2.messages[0].id });
   assert.deepEqual([p3.messages.map((m) => m.body), p3.hasMore], [['m0'], false]);
   assert.equal(q.pageMessages(a, room.id).hasMore, false); // 기본 limit 500 이면 전부
-  const outsider = signup(db, { email: 'o@x.com', password: 'password1', name: 'o' }).user.id;
+  const outsider = addUser(db, 'o@x.com', 'o').user.id;
   assert.throws(() => q.pageMessages(outsider, room.id, { beforeId: 99 }), { message: 'FORBIDDEN' });
 });
 
@@ -316,7 +321,7 @@ test('cancel: 남·비방장은 FORBIDDEN, 방장은 남의 요청도 취소, �
   assert.throws(() => q.cancel(c, r2.id), { message: 'FORBIDDEN' });
   q.cancel(owner, r2.id); // 방장
   assert.deepEqual(status(r2.id), ['cancelled', null]);
-  const outsider = signup(db, { email: 'o@x.com', password: 'password1', name: 'o' }).user.id;
+  const outsider = addUser(db, 'o@x.com', 'o').user.id;
   const r3 = q.postMessage(b, room.id, '@claude 셋');
   assert.throws(() => q.cancel(outsider, r3.id), { message: 'FORBIDDEN' });
   assert.throws(() => q.cancel(owner, 9999), { message: 'NOT_FOUND' });
@@ -457,4 +462,60 @@ test('답 끝남 뒤 새 Claude 요청은 누구 것이든 바로 넣는다(부�
   q.injected(r1.id, r3.id, false);
   assert.deepEqual(status(r3.id), ['queued', null]);
   assert.equal(q.listMessages(a, room.id).find((x) => x.id === r3.id).requestId, null);
+});
+
+test('finish: afterCommit 은 COMMIT 뒤에 한 번, apply·placeTranscript 가 던지면 부르지 않고 롤백한다. afterCommit 실패는 이미 끝난 요청을 되돌리지 않는다', () => {
+  const { db, users: [a], room, q, status } = setup();
+  const order = [];
+  const versionOf = () => db.prepare('SELECT transcript_version AS v FROM rooms').get().v;
+  const r1 = q.postMessage(a, room.id, '@claude 하나');
+  assert.throws(() => q.finish(r1.id, {
+    transcriptVersion: 0, apply: () => { order.push('apply'); throw new Error('디스크'); }, afterCommit: () => order.push('after'),
+  }), { message: '디스크' });
+  assert.deepEqual(order, ['apply']);
+  assert.deepEqual(status(r1.id), ['failed', 'APPLY_FAILED']);
+
+  const r2 = q.postMessage(a, room.id, '@claude 둘');
+  assert.throws(() => q.finish(r2.id, {
+    transcriptVersion: 0, apply: () => order.push('apply2'), placeTranscript: () => { throw new Error('파일'); }, afterCommit: () => order.push('after'),
+  }), { message: '파일' });
+  assert.equal(versionOf(), 0); // DB 는 되돌려졌다
+  assert.deepEqual(order, ['apply', 'apply2']);
+
+  const r3 = q.postMessage(a, room.id, '@claude 셋');
+  const seen = [];
+  const res = q.finish(r3.id, {
+    transcriptVersion: 0,
+    apply: () => seen.push('apply'),
+    placeTranscript: () => seen.push(`place:${db.prepare('SELECT status FROM messages WHERE id = ?').get(r3.id).status}`), // 아직 COMMIT 전
+    afterCommit: () => { seen.push(`after:${db.prepare('SELECT status FROM messages WHERE id = ?').get(r3.id).status}`); throw new Error('알림'); },
+  });
+  assert.deepEqual(seen, ['apply', 'place:done', 'after:done']); // 같은 연결이라 COMMIT 전 변경도 보이므로 순서만 확인한다
+  assert.deepEqual(res, { newVersion: 1 });
+  assert.deepEqual(status(r3.id), ['done', null]);
+});
+
+test('retry: 답 끝남 시각과 옛 이벤트를 지우고(다른 요청의 이벤트는 둔다), heartbeat 은 running 여부를 돌려준다', () => {
+  const { db, users: [a], room, q, status } = setup();
+  const r1 = q.postMessage(a, room.id, '@claude 하나');
+  assert.equal(q.heartbeat(r1.id), true);
+  q.appendEvent(r1.id, { type: 'text', text: '옛' });
+  q.answered(r1.id);
+  q.fail(r1.id, 'X');
+  assert.equal(q.heartbeat(r1.id), false);
+  const r2 = q.postMessage(a, room.id, '@claude 둘'); // r1 이 끝났으니 바로 실행 중
+  q.appendEvent(r2.id, { type: 'text', text: '둘의 이벤트' });
+  const events = (id) => db.prepare("SELECT COUNT(*) AS c FROM messages WHERE kind = 'claude_event' AND request_id = ?").get(id).c;
+  assert.deepEqual([events(r1.id), events(r2.id)], [1, 1]);
+  q.retry(a, r1.id);
+  assert.deepEqual([events(r1.id), events(r2.id)], [0, 1]);
+  assert.equal(db.prepare('SELECT answered_at AS t FROM messages WHERE id = ?').get(r1.id).t, null);
+  assert.deepEqual(status(r1.id), ['queued', null]);
+});
+
+test('채팅·요청 본문은 20만 자까지', () => {
+  const { users: [a], room, q } = setup();
+  assert.throws(() => q.postMessage(a, room.id, 'a'.repeat(200001)), { message: 'INVALID_INPUT' });
+  assert.throws(() => q.postMessage(a, room.id, `@claude ${'a'.repeat(200001)}`), { message: 'INVALID_INPUT' });
+  assert.equal(q.postMessage(a, room.id, 'a'.repeat(200000)).kind, 'chat');
 });

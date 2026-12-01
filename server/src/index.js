@@ -19,19 +19,20 @@ function gitHead() {
 
 /**
  * 서버 시작. port 0 이면 빈 포트. commit 을 주지 않으면 소스 폴더의 git HEAD
- * @param {{port?: number, dataDir: string, commit?: string|null, maxBundle?: number, maxShared?: number, controlTimeoutMs?: number}} opts
+ * @param {{port?: number, dataDir: string, commit?: string|null, maxBundle?: number, maxShared?: number, maxTranscript?: number, controlTimeoutMs?: number, pingIntervalMs?: number}} opts
  * @returns {Promise<{port: number, running: () => number, close: () => Promise<void>}>}
  */
-export async function startServer({ port = 4310, dataDir, commit, maxBundle, maxShared, controlTimeoutMs }) {
+export async function startServer({ port = 4310, dataDir, commit, maxBundle, maxShared, maxTranscript, controlTimeoutMs, pingIntervalMs }) {
   const db = openDb(path.join(dataDir, 'rooms.db'));
-  const files = createFileStore(dataDir, { maxBundle, maxShared });
+  const files = createFileStore(dataDir, { maxBundle, maxShared, maxTranscript });
   files.purgeAllUploads(); // 끊긴 서버에 남은 임시 업로드 파일
+  files.purgeAllTmp(); // 쓰다 끊긴 .tmp-* 파일
   let ws; // 웹소켓은 서버가 만들어진 뒤에 붙는다(HTTP 업로드가 요청을 받을 때쯤엔 있다)
   const server = http.createServer(createHttpHandler({
     db, files, commit: commit === undefined ? gitHead() : commit, onSharedChanged: (roomId, userId) => ws.sharedChanged(roomId, userId),
   }));
   server.requestTimeout = 0; // 큰 코드 묶음·공유 파일 업로드가 5분 기본 제한에 끊기지 않게(헤더 제한은 그대로)
-  ws = attachWs(server, { db, files, controlTimeoutMs });
+  ws = attachWs(server, { db, files, controlTimeoutMs, pingIntervalMs });
   ws.queue.recoverOnStart();
   const timer = setInterval(() => ws.queue.tick(), 5000);
   timer.unref();

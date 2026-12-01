@@ -3,6 +3,7 @@ import { isMember } from './rooms.js';
 
 const HEARTBEAT_TIMEOUT_MS = 30000;
 const INJECT_TIMEOUT_MS = 15000;
+const MAX_CHAT = 200000; // 채팅·요청 본문 상한(글자)
 
 const SELECT_MSG = `SELECT m.*, u.name AS user_name FROM messages m
   LEFT JOIN users u ON u.id = m.user_id`;
@@ -160,6 +161,7 @@ export function createQueue(db, {
     postMessage(userId, roomId, text) {
       if (!isMember(db, userId, roomId)) throw new Error('FORBIDDEN');
       text = String(text ?? '');
+      if (text.length > MAX_CHAT) throw new Error('INVALID_INPUT');
       const { isClaude, body } = parseClaudeMention(text);
       let kind = 'chat';
       let status = null;
@@ -191,9 +193,11 @@ export function createQueue(db, {
       return r ? r.user_id : null;
     },
 
+    /** 신호를 기록한다. 그 요청이 아직 running 이면 true */
     heartbeat(requestId) {
       const r = db.prepare("SELECT 1 FROM messages WHERE id = ? AND status = 'running'").get(requestId);
       if (r) beats.set(requestId, now());
+      return !!r;
     },
 
     tick() {
@@ -217,7 +221,11 @@ export function createQueue(db, {
       announce(id, MSG.MESSAGE_NEW);
     },
 
-    finish(requestId, { transcriptVersion, sessionId, apply } = {}) {
+    /**
+     * 실행 결과를 반영한다. apply 는 트랜잭션 안에서 DB 만 바꾸고, placeTranscript 는 COMMIT 직전(마지막)에 대화 원본 파일을 놓는다.
+     * afterCommit 은 COMMIT 뒤에 파일 삭제·알림을 한다(실패해도 이미 끝난 요청을 되돌리지 않고 기록만 한다)
+     */
+    finish(requestId, { transcriptVersion, sessionId, apply, placeTranscript, afterCommit } = {}) {
       const req = runningRequest(requestId);
       const room = db.prepare('SELECT * FROM rooms WHERE id = ?').get(req.room_id);
       if (transcriptVersion !== room.transcript_version) {
@@ -231,6 +239,7 @@ export function createQueue(db, {
         db.prepare('UPDATE rooms SET transcript_version = ? WHERE id = ?').run(newVersion, room.id);
         if (sessionId) db.prepare('UPDATE rooms SET claude_session_id = ?, fork_pending = 0 WHERE id = ?').run(sessionId, room.id);
         db.prepare("UPDATE messages SET status = 'done', error = NULL WHERE id = ?").run(requestId);
+        placeTranscript?.();
         db.exec('COMMIT');
       } catch (e) {
         db.exec('ROLLBACK');
@@ -238,6 +247,7 @@ export function createQueue(db, {
         throw e;
       }
       beats.delete(requestId);
+      try { afterCommit?.(); } catch (e) { console.error('afterCommit 실패', e); }
       announce(requestId, MSG.MESSAGE_UPDATE);
       revertInjecting(room.id); // 끝난 뒤에 도착한 끼워 넣기는 다음 요청으로 실행된다
       pump(room.id);
@@ -256,8 +266,11 @@ export function createQueue(db, {
       if (!req) throw new Error('NOT_FOUND');
       if (req.user_id !== userId || !isMember(db, userId, req.room_id)) throw new Error('FORBIDDEN');
       if (!['held', 'failed', 'cancelled'].includes(req.status)) throw new Error('NOT_RETRYABLE');
-      db.prepare("UPDATE messages SET status = 'queued', error = NULL, queued_at = ? WHERE id = ?")
+      // 새 실행이므로 옛 실행의 답 끝남 표시와 이벤트를 지운다(맥은 요청이 queued 로 바뀌면 옛 이벤트를 버린다)
+      db.prepare("UPDATE messages SET status = 'queued', error = NULL, queued_at = ?, answered_at = NULL WHERE id = ?")
         .run(now(), requestId);
+      db.prepare("DELETE FROM messages WHERE room_id = ? AND id > ? AND kind = 'claude_event' AND request_id = ?")
+        .run(req.room_id, requestId, requestId);
       announce(requestId, MSG.MESSAGE_UPDATE);
       pump(req.room_id);
     },
@@ -310,11 +323,19 @@ export function createQueue(db, {
       pump(req.room_id);
     },
 
+    /** 방을 나간 사람: 대기 중 요청은 held(LEFT), 실행 중 요청은 실패(LEFT)로 하고 그 맥에 중단을 알린다 */
     onLeave(userId, roomId) {
       const rows = db.prepare(
         "SELECT id FROM messages WHERE room_id = ? AND user_id = ? AND kind = 'claude_request' AND status = 'queued'",
       ).all(roomId, userId);
       for (const r of rows) setStatus(r.id, 'held', 'LEFT');
+      const running = db.prepare(
+        "SELECT * FROM messages WHERE room_id = ? AND user_id = ? AND kind = 'claude_request' AND status = 'running'",
+      ).all(roomId, userId);
+      for (const r of running) {
+        failAndPump(r, 'LEFT');
+        dispatchCancel(userId, r.id);
+      }
     },
 
     recoverOnStart() {

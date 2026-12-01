@@ -28,6 +28,13 @@ function text(v) {
   return s;
 }
 
+const MAX_ROOM_NAME = 100;
+function roomName(v) {
+  const s = text(v);
+  if (s.length > MAX_ROOM_NAME) throw new Error('INVALID_INPUT');
+  return s;
+}
+
 function tx(db, fn) {
   db.exec('BEGIN');
   try {
@@ -65,7 +72,7 @@ export function isMember(db, userId, roomId) {
 }
 
 export function createRoom(db, userId, { name }) {
-  name = text(name);
+  name = roomName(name);
   return tx(db, () => {
     const now = Date.now();
     const id = Number(db.prepare(
@@ -115,7 +122,7 @@ export function listPublicRooms(db, userId) {
 export function forkRoom(db, userId, roomId, { name, copyFiles }) {
   const src = roomRow(db, roomId);
   if (!isMember(db, userId, roomId)) throw new Error('FORBIDDEN');
-  name = text(name);
+  name = roomName(name);
   return tx(db, () => {
     const now = Date.now();
     const id = Number(db.prepare(
@@ -180,7 +187,7 @@ export function leaveRoom(db, userId, roomId) {
 
 export function renameRoom(db, userId, roomId, { name }) {
   ownedRoom(db, userId, roomId);
-  db.prepare('UPDATE rooms SET name = ? WHERE id = ?').run(text(name), roomId);
+  db.prepare('UPDATE rooms SET name = ? WHERE id = ?').run(roomName(name), roomId);
   return toRoom(roomRow(db, roomId));
 }
 
@@ -217,7 +224,7 @@ export function deleteRoom(db, userId, roomId) {
 export function listRooms(db, userId) {
   return db.prepare(
     `SELECT r.*, COALESCE(p.pinned, 0) AS p_pinned, p.category_id AS p_category, COALESCE(p.position, 0) AS p_position,
-       COALESCE((SELECT MAX(created_at) FROM messages WHERE room_id = r.id), r.created_at) AS last_activity
+       COALESCE((SELECT created_at FROM messages WHERE room_id = r.id ORDER BY id DESC LIMIT 1), r.created_at) AS last_activity
      FROM rooms r JOIN room_members m ON m.room_id = r.id
      LEFT JOIN room_places p ON p.room_id = r.id AND p.user_id = ?
      WHERE m.user_id = ? ORDER BY r.created_at DESC, r.id DESC`,
@@ -421,25 +428,30 @@ export function applyPromotions(db, roomId, ids) {
 }
 
 /**
- * checkCodeStates 를 통과한 값을 반영한다(호출부의 트랜잭션 안에서 쓴다).
- * - 이 방 레포가 아니거나 서버의 지금 기준 브랜치가 다르면(실행 중 기준이 바뀜) 건너뛰고 임시 파일을 지운다
+ * checkCodeStates 를 통과한 값을 DB 에만 반영한다(호출부의 트랜잭션 안에서 쓴다). 파일은 건드리지 않고, 해야 할 파일 작업을 ops 로 돌려준다
+ * — 트랜잭션이 COMMIT 된 뒤에 runFileOps 로 실행해야 롤백됐을 때 이미 지운 파일이 없다.
+ * - 이 방 레포가 아니거나 서버의 지금 기준 브랜치가 다르면(실행 중 기준이 바뀜) 건너뛰고 임시 파일은 지운다
  * - 비우기 항목: 체인 전체(행·파일) 삭제
  * - prevSnapshot null: 체인을 모두 지우고 seq 1 로 새로 시작
  * - prevSnapshot 이 서버의 지금 snapshot 과 같으면 다음 seq 로 이어 붙임, 다르면(어긋남) 건너뛰고 임시 파일 삭제
  * 코드 상태 행은 최신 snapshot·기준 커밋과 체인 전체 크기(합)를 담는다
- * @returns {number[]} 바뀐 레포 id
+ * @returns {{changed: number[], skipped: number[], ops: object[]}} changed: 바뀐 레포 id, skipped: 적용하지 않고 건너뛴 레포 id,
+ *   ops: 순서대로 실행할 파일 작업({op: 'removeParts'|'removeUpload'|'adopt', ...})
  */
 export function applyCodeStates(db, files, roomId, userId, entries) {
   const changed = [];
+  const skipped = new Set();
+  const ops = [];
   for (const e of entries) {
     const row = db.prepare('SELECT id, base_branch FROM room_repos WHERE id = ? AND room_id = ?').get(e.repoId, roomId);
     if (!row || row.base_branch !== e.baseBranch) {
-      if (e.uploadId) files.removeUpload(roomId, e.uploadId);
+      if (e.uploadId) ops.push({ op: 'removeUpload', uploadId: e.uploadId });
+      skipped.add(e.repoId);
       continue;
     }
     if (!e.uploadId) {
       dropCode(db, row.id);
-      files.removeParts(roomId, row.id);
+      ops.push({ op: 'removeParts', repoId: row.id });
       changed.push(row.id);
       continue;
     }
@@ -447,14 +459,16 @@ export function applyCodeStates(db, files, roomId, userId, entries) {
     let seq = 1;
     if (e.prevSnapshot === null) {
       dropCode(db, row.id);
-      files.removeParts(roomId, row.id);
+      ops.push({ op: 'removeParts', repoId: row.id });
     } else if (cur && cur.snapshot === e.prevSnapshot) {
       seq = db.prepare('SELECT MAX(seq) AS m FROM code_parts WHERE repo_id = ?').get(row.id).m + 1;
     } else {
-      files.removeUpload(roomId, e.uploadId);
+      ops.push({ op: 'removeUpload', uploadId: e.uploadId });
+      skipped.add(e.repoId);
       continue;
     }
-    const size = files.adoptUpload(roomId, row.id, seq, e.uploadId);
+    const size = files.uploadSize(roomId, e.uploadId);
+    ops.push({ op: 'adopt', repoId: row.id, seq, uploadId: e.uploadId });
     const now = Date.now();
     db.prepare(
       `INSERT INTO code_parts (repo_id, seq, prev_snapshot, snapshot, base_commit, size, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
@@ -467,7 +481,20 @@ export function applyCodeStates(db, files, roomId, userId, entries) {
     ).run(row.id, e.baseCommit, e.snapshot, total, userId, now);
     changed.push(row.id);
   }
-  return changed;
+  return { changed, skipped: [...skipped], ops };
+}
+
+/** applyCodeStates 가 돌려준 파일 작업을 순서대로 실행한다. 하나가 실패해도 나머지는 계속한다(DB 는 이미 커밋됨) */
+export function runFileOps(files, roomId, ops) {
+  for (const o of ops) {
+    try {
+      if (o.op === 'removeParts') files.removeParts(roomId, o.repoId);
+      else if (o.op === 'removeUpload') files.removeUpload(roomId, o.uploadId);
+      else files.adoptUpload(roomId, o.repoId, o.seq, o.uploadId);
+    } catch (e) {
+      console.error('파일 작업 실패', o, e);
+    }
+  }
 }
 
 /** 이 레포의 조각 목록(seq 순). 없으면 빈 배열 */
@@ -478,13 +505,13 @@ export function listCodeParts(db, repoId) {
 }
 
 /**
- * 실행 중(running)인 Claude 요청의 요청자 본인인지 확인한다. 아니면 FORBIDDEN
+ * 실행 중(running)인 Claude 요청의 요청자 본인이고 아직 방 멤버인지 확인한다. 아니면 FORBIDDEN
  * @returns {{requestId: number, roomId: number}}
  */
 export function ownRunningRequest(db, userId, requestId) {
   const r = db.prepare(
     "SELECT user_id, room_id FROM messages WHERE id = ? AND kind = 'claude_request' AND status = 'running'",
   ).get(Number(requestId));
-  if (!r || r.user_id !== userId) throw new Error('FORBIDDEN');
+  if (!r || r.user_id !== userId || !isMember(db, userId, r.room_id)) throw new Error('FORBIDDEN');
   return { requestId: Number(requestId), roomId: r.room_id };
 }

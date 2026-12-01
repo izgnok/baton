@@ -9,9 +9,13 @@ import { listFiles, hashFile, rememberHash } from '@baton/shared/manifest.js';
 export const MAX_BUNDLE = 2 * 1024 ** 3;
 /** 공유 파일 하나의 상한(2GB). createFileStore 의 maxShared 로 바꿀 수 있다 */
 export const MAX_SHARED = 2 * 1024 ** 3;
+/** 대화 원본 업로드 상한(2GB). createFileStore 의 maxTranscript 로 바꿀 수 있다 */
+export const MAX_TRANSCRIPT = 2 * 1024 ** 3;
 const BUNDLE_HEAD = /^# v[23] git bundle/;
 const UPLOAD_ID = /^[0-9a-f]{16,64}$/;
 const UPLOAD_PREFIX = '.upload-';
+const TRANSCRIPT_UPLOAD_PREFIX = `${UPLOAD_PREFIX}transcript-`; // 같은 폴더·같은 정리 규칙(.upload-), 묶음 업로드 id 와는 섞이지 않는다
+const TMP_NAME = /^\.tmp-[0-9a-f]{12}$/;
 const UPLOAD_MAX_AGE = 60 * 60 * 1000;
 
 const tmpName = () => `.tmp-${randomBytes(6).toString('hex')}`;
@@ -40,12 +44,52 @@ function purgeUploads(dir, minAge) {
   }
 }
 
+// 폴더 아래의 .tmp-<hex12> 임시 파일(쓰다 끊긴 흔적)을 모두 지운다
+function purgeTmp(dir) {
+  let ents;
+  try { ents = fs.readdirSync(dir, { withFileTypes: true }); } catch (e) { if (e.code === 'ENOENT' || e.code === 'ENOTDIR') return; throw e; }
+  for (const e of ents) {
+    const f = path.join(dir, e.name);
+    if (e.isDirectory()) purgeTmp(f);
+    else if (TMP_NAME.test(e.name)) fs.rmSync(f, { force: true });
+  }
+}
+
 /**
- * 대화 원본·공유 파일·코드 묶음 저장소. 업로드(receiveBundle·receiveShared)만 비동기
- * @param {string} dataDir
- * @param {{maxBundle?: number, maxShared?: number}} [opts]
+ * 업로드 본문(스트림)을 메모리에 모으지 않고 file 로 저장한다. 상한을 넘으면 tooBig, checkHead(앞 32바이트)가 거짓이면 INVALID_INPUT,
+ * 어느 경우든(끊김 포함) 임시 파일은 지운다. 읽는 쪽(for await)이 throw 하면 요청 소켓이 끊겨 413 을 못 보내므로 직접 읽는다
+ * @returns {Promise<number>} 크기
  */
-export function createFileStore(dataDir, { maxBundle = MAX_BUNDLE, maxShared = MAX_SHARED } = {}) {
+async function receiveUpload(file, stream, { max, tooBig, checkHead }) {
+  const out = fs.createWriteStream(file);
+  let size = 0;
+  let head = Buffer.alloc(0);
+  try {
+    const it = stream[Symbol.asyncIterator]();
+    for (let r = await it.next(); !r.done; r = await it.next()) {
+      const chunk = r.value;
+      size += chunk.length;
+      if (size > max) throw new Error(tooBig);
+      if (head.length < 32) head = Buffer.concat([head, chunk.subarray(0, 32 - head.length)]);
+      if (!out.write(chunk)) await once(out, 'drain');
+    }
+    out.end();
+    await once(out, 'close');
+    if (checkHead && !checkHead(head)) throw new Error('INVALID_INPUT');
+  } catch (e) {
+    if (!out.closed) { out.destroy(); await once(out, 'close').catch(() => {}); }
+    fs.rmSync(file, { force: true });
+    throw e;
+  }
+  return size;
+}
+
+/**
+ * 대화 원본·공유 파일·코드 묶음 저장소. 업로드(receiveBundle·receiveTranscript·receiveShared)만 비동기
+ * @param {string} dataDir
+ * @param {{maxBundle?: number, maxShared?: number, maxTranscript?: number}} [opts]
+ */
+export function createFileStore(dataDir, { maxBundle = MAX_BUNDLE, maxShared = MAX_SHARED, maxTranscript = MAX_TRANSCRIPT } = {}) {
   // 공유 파일 sha 캐시(경로 → {size, mtimeMs, sha256}). 크기·수정 시각이 같으면 다시 읽지 않는다
   const hashCache = new Map();
   const roomDir = (roomId) => {
@@ -58,6 +102,10 @@ export function createFileStore(dataDir, { maxBundle = MAX_BUNDLE, maxShared = M
   const uploadFile = (roomId, uploadId) => {
     if (!UPLOAD_ID.test(String(uploadId))) throw new Error('BAD_PATH');
     return path.join(codeDir(roomId), `${UPLOAD_PREFIX}${uploadId}`);
+  };
+  const transcriptUploadFile = (roomId, uploadId) => {
+    if (!UPLOAD_ID.test(String(uploadId))) throw new Error('BAD_PATH');
+    return path.join(codeDir(roomId), `${TRANSCRIPT_UPLOAD_PREFIX}${uploadId}`);
   };
   const partFile = (roomId, repoId, seq) => {
     if (!/^\d+$/.test(String(repoId)) || !/^\d+$/.test(String(seq))) throw new Error('BAD_PATH');
@@ -77,6 +125,7 @@ export function createFileStore(dataDir, { maxBundle = MAX_BUNDLE, maxShared = M
   return {
     maxBundle,
     maxShared,
+    maxTranscript,
 
     readTranscript(roomId) {
       try {
@@ -89,6 +138,28 @@ export function createFileStore(dataDir, { maxBundle = MAX_BUNDLE, maxShared = M
 
     writeTranscript(roomId, text) {
       writeAtomic(transcriptFile(roomId), text);
+    },
+
+    /** 올라온 대화 원본 임시 파일이 있는지 */
+    hasTranscriptUpload(roomId, uploadId) {
+      return UPLOAD_ID.test(String(uploadId)) && fs.existsSync(transcriptUploadFile(roomId, uploadId));
+    },
+
+    /** 올라온 대화 원본 임시 파일을 대화 원본 자리로 옮긴다(같은 파일시스템 rename) */
+    adoptTranscript(roomId, uploadId) {
+      fs.mkdirSync(roomDir(roomId), { recursive: true });
+      fs.renameSync(transcriptUploadFile(roomId, uploadId), transcriptFile(roomId));
+    },
+
+    /**
+     * 대화 원본 업로드 본문을 code/.upload-transcript-<id> 로 저장한다. 상한(maxTranscript)을 넘으면 TRANSCRIPT_TOO_BIG, 끊겨도 임시 파일은 지운다
+     * @returns {Promise<{uploadId: string, size: number}>}
+     */
+    async receiveTranscript(roomId, stream) {
+      fs.mkdirSync(codeDir(roomId), { recursive: true });
+      const uploadId = randomBytes(16).toString('hex');
+      const size = await receiveUpload(transcriptUploadFile(roomId, uploadId), stream, { max: maxTranscript, tooBig: 'TRANSCRIPT_TOO_BIG' });
+      return { uploadId, size };
     },
 
     manifest(roomId) {
@@ -112,6 +183,12 @@ export function createFileStore(dataDir, { maxBundle = MAX_BUNDLE, maxShared = M
       try { st = fs.statSync(file); } catch (e) { if (e.code === 'ENOENT' || e.code === 'ENOTDIR') throw new Error('NOT_FOUND'); throw e; }
       if (!st.isFile()) throw new Error('NOT_FOUND');
       return { size: st.size, stream: fs.createReadStream(file) };
+    },
+
+    /** 공유 파일 변경 경로를 모두 검사한다(아무것도 쓰지 않는다). 어기면 BAD_PATH */
+    checkShared(roomId, changes) {
+      const dir = sharedDir(roomId);
+      changes.forEach((c) => safeJoin(dir, c.path));
     },
 
     applyShared(roomId, changes) {
@@ -220,31 +297,11 @@ export function createFileStore(dataDir, { maxBundle = MAX_BUNDLE, maxShared = M
      * @returns {Promise<{uploadId: string, size: number}>}
      */
     async receiveBundle(roomId, stream) {
-      const dir = codeDir(roomId);
-      fs.mkdirSync(dir, { recursive: true });
+      fs.mkdirSync(codeDir(roomId), { recursive: true });
       const uploadId = randomBytes(16).toString('hex');
-      const file = uploadFile(roomId, uploadId);
-      const out = fs.createWriteStream(file);
-      let size = 0;
-      let head = Buffer.alloc(0);
-      try {
-        // for await 로 돌리면 도중에 throw 할 때 요청 소켓이 끊겨 413 을 못 보내므로 직접 읽는다
-        const it = stream[Symbol.asyncIterator]();
-        for (let r = await it.next(); !r.done; r = await it.next()) {
-          const chunk = r.value;
-          size += chunk.length;
-          if (size > maxBundle) throw new Error('BUNDLE_TOO_BIG');
-          if (head.length < 32) head = Buffer.concat([head, chunk.subarray(0, 32 - head.length)]);
-          if (!out.write(chunk)) await once(out, 'drain');
-        }
-        out.end();
-        await once(out, 'close');
-        if (!BUNDLE_HEAD.test(head.toString('latin1'))) throw new Error('INVALID_INPUT');
-      } catch (e) {
-        if (!out.closed) { out.destroy(); await once(out, 'close').catch(() => {}); }
-        fs.rmSync(file, { force: true });
-        throw e;
-      }
+      const size = await receiveUpload(uploadFile(roomId, uploadId), stream, {
+        max: maxBundle, tooBig: 'BUNDLE_TOO_BIG', checkHead: (head) => BUNDLE_HEAD.test(head.toString('latin1')),
+      });
       return { uploadId, size };
     },
 
@@ -254,6 +311,11 @@ export function createFileStore(dataDir, { maxBundle = MAX_BUNDLE, maxShared = M
 
     removeUpload(roomId, uploadId) {
       fs.rmSync(uploadFile(roomId, uploadId), { force: true });
+    },
+
+    /** 올라온 임시 파일의 크기(없으면 예외) */
+    uploadSize(roomId, uploadId) {
+      return fs.statSync(uploadFile(roomId, uploadId)).size;
     },
 
     /** 올라온 임시 파일을 레포의 seq 번째 조각으로 바꿔 놓고 크기를 돌려준다 */
@@ -269,6 +331,11 @@ export function createFileStore(dataDir, { maxBundle = MAX_BUNDLE, maxShared = M
       purgeUploads(codeDir(roomId), UPLOAD_MAX_AGE);
     },
 
+    /** 서버 시작 때: 모든 방 폴더의 .tmp-* 임시 파일(공유 파일·대화 원본·조각을 쓰다 끊긴 흔적) 삭제 */
+    purgeAllTmp() {
+      purgeTmp(path.join(dataDir, 'rooms'));
+    },
+
     /** 서버 시작 때: 모든 방의 임시 업로드 파일 삭제 */
     purgeAllUploads() {
       let rooms = [];
@@ -280,7 +347,8 @@ export function createFileStore(dataDir, { maxBundle = MAX_BUNDLE, maxShared = M
     copyRoom(fromId, toId) {
       if (!fs.existsSync(roomDir(fromId))) return;
       fs.cpSync(roomDir(fromId), roomDir(toId), {
-        recursive: true, force: true, errorOnExist: false, filter: (src) => src !== codeDir(fromId),
+        recursive: true, force: true, errorOnExist: false,
+        filter: (src) => src !== codeDir(fromId) && !TMP_NAME.test(path.basename(src)),
       });
     },
 
