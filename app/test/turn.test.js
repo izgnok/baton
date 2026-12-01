@@ -57,6 +57,13 @@ beforeEach(() => {
 });
 
 // 가짜 서버 클라이언트와 http, 입력 묶음
+// 가짜 원본 받기: text 를 file 에 쓴다
+const writeTranscript = (text) => async (_roomId, file) => {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, text);
+  return true;
+};
+
 function setup({ finishError, finishReply, heartbeat } = {}) {
   const calls = [];
   const client = {
@@ -71,7 +78,7 @@ function setup({ finishError, finishReply, heartbeat } = {}) {
     },
   };
   const http = {
-    getTranscript: async () => null,
+    downloadTranscript: async () => false,
     getManifest: async () => [],
     downloadShared: async () => {},
     // 대화 원본은 RUN_FINISH 에 싣지 않고 파일로 올린다: 올린 내용을 transcripts 에 남기고 uploadId 를 돌려준다
@@ -212,7 +219,7 @@ test('runStart.fork 면 원래 세션 원본을 새 방 폴더에 받고 --resum
   const a = setup();
   const OLD = 'aaaaaaaa-2222-3333-4444-555555555555';
   a.runStart = { ...a.runStart, sessionId: OLD, fork: true };
-  a.http.getTranscript = async () => '{"t":"원래 대화"}\n';
+  a.http.downloadTranscript = writeTranscript('{"t":"원래 대화"}\n');
   const { result, rec } = await runDone(a, { FAKE_TRANSCRIPT: '{"t":"갈라진 대화"}\n' });
   assert.deepEqual(result, { ok: true });
   assert.deepEqual(rec.argv.slice(rec.argv.indexOf('--resume'), rec.argv.indexOf('--resume') + 3), ['--resume', OLD, '--fork-session']);
@@ -224,7 +231,7 @@ test('runStart.fork 면 원래 세션 원본을 새 방 폴더에 받고 --resum
 test('fork 가 아니면 --fork-session 이 없다', async () => {
   const a = setup();
   a.runStart = { ...a.runStart, sessionId: 'aaaaaaaa-2222-3333-4444-555555555555', fork: false };
-  a.http.getTranscript = async () => '{}\n';
+  a.http.downloadTranscript = writeTranscript('{}\n');
   const { rec } = await runDone(a, { FAKE_TRANSCRIPT: '{}\n' });
   assert.equal(rec.argv.includes('--fork-session'), false);
 });
@@ -739,4 +746,64 @@ test('서버로 올라가는 RUN_EVENT 는 tool_result 가 잘리고 tool_use_re
   assert.equal(users[1].message.content[0].content.length, 200);
   const asst = evs.find((e) => e.type === 'assistant');
   assert.equal(asst.message.content[0].text.length, 500); // assistant 는 그대로
+});
+
+test('바로 앞 실행을 이 맥이 성공시켰고 로컬 원본이 그대로면 원본을 받지 않는다. 실패 뒤·파일이 바뀐 뒤·버전이 다르면 받는다', async () => {
+  const a = setup(); // RUN_FINISH 응답 newVersion 1
+  a.transcriptMarks = new Map();
+  let downloads = 0;
+  const write = writeTranscript('{"t":"서버"}\n');
+  a.http.downloadTranscript = async (...x) => { downloads++; return write(...x); };
+  const go = async () => (await runDone(a, { FAKE_TRANSCRIPT: '{"t":"로컬"}\n' })).result;
+  assert.deepEqual(await go(), { ok: true }); // 첫 실행(세션 없음)
+  a.runStart = { ...a.runStart, sessionId: SID, transcriptVersion: 1 };
+  assert.deepEqual(await go(), { ok: true });
+  assert.equal(downloads, 0, '버전·세션·지문이 같아 받지 않았다');
+
+  a.http.transcriptError = 'UP_FAIL'; // 이번 실행은 실패(claude 가 원본에 덧붙인 채로 끝남)
+  assert.equal((await go()).ok, false);
+  delete a.http.transcriptError;
+  assert.deepEqual(await go(), { ok: true });
+  assert.equal(downloads, 1, '실패한 실행 뒤에는 받는다');
+
+  fs.appendFileSync(transcriptPath({ cwd: roomDirOf(5), sessionId: SID }), '{"터미널":1}\n'); // 로컬 원본이 바뀜
+  await go();
+  assert.equal(downloads, 2, '파일 지문이 다르면 받는다');
+
+  a.runStart = { ...a.runStart, transcriptVersion: 2 }; // 다른 맥이 그 사이 실행
+  await go();
+  assert.equal(downloads, 3, '버전이 다르면 받는다');
+});
+
+test('실행 준비: 공유·원본 받기가 레포 사본 맞추기와 동시에 시작한다', async () => {
+  const a = setup();
+  let wtExisted = null;
+  a.http.getManifest = async () => { wtExisted ??= fs.existsSync(worktreePath(5, a.roomState.repos[0])); return []; };
+  const { result } = await runDone(a, { FAKE_TRANSCRIPT: 'x' });
+  assert.deepEqual(result, { ok: true });
+  assert.equal(wtExisted, false, '사본이 만들어지기 전에 받기가 시작됐다');
+});
+
+test('RUN_FINISH 성공 뒤에만 공유 기준을 넘긴다(시작 때 서버 내용 + 이번에 올린 결과), 끝난 뒤 sync 가 같은 파일을 다시 올리지 않는다', async () => {
+  const a = setup();
+  const index = 'i';
+  a.http.getManifest = async () => [{ path: 'memory/INDEX.md', sha256: sha(index) }];
+  a.http.downloadShared = async (_r, _p, file) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, index); };
+  const ss = createSharedSync({ getClient: () => ({ http: a.http, request: async () => ({}) }), roomDirOf, isRunning: () => false, watch: () => ({ on() {}, close() {} }) });
+  a.onSharedSynced = (snap) => ss.markSynced(5, snap);
+  const { result } = await runDone(a, { FAKE_TRANSCRIPT: 'x', FAKE_SHARED_WRITE: 'outputs/r.md' });
+  assert.deepEqual(result, { ok: true });
+  assert.deepEqual(Object.fromEntries(ss.baseOf(5)), { 'memory/INDEX.md': sha(index), 'outputs/r.md': sha('결과물') });
+  // 서버에도 r.md 가 생겼다. 끝난 뒤 sync 는 아무것도 올리지 않는다
+  a.http.getManifest = async () => [{ path: 'memory/INDEX.md', sha256: sha(index) }, { path: 'outputs/r.md', sha256: sha('결과물') }];
+  await ss.sync(5);
+  assert.equal(a.calls.filter((c) => c.type === 'UPLOAD_SHARED').length, 0);
+
+  const b = setup({ finishError: 'VERSION_MISMATCH' });
+  let marked = false;
+  b.onSharedSynced = () => { marked = true; };
+  b.transcriptMarks = new Map([[5, { version: 3, sessionId: SID, size: 0, mtimeMs: 0 }]]);
+  assert.equal((await runDone(b, { FAKE_TRANSCRIPT: 'x', FAKE_SHARED_WRITE: 'outputs/r.md' })).result.ok, false);
+  assert.equal(marked, false, 'RUN_FINISH 가 거절되면 기준을 넘기지 않는다');
+  assert.equal(b.transcriptMarks.has(5), false, '거절된 실행 뒤에는 원본 지문도 없다(다음 실행이 받는다)');
 });

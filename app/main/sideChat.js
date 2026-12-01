@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import { runClaude } from './runner/claude.js';
-import { transcriptPath, writeAtomic } from './runner/sync.js';
+import { transcriptPath } from './runner/sync.js';
 
 /** 사이드 채팅이 쓸 수 있는 도구(읽기만). Read·Grep·Glob 은 원래 허락이 필요 없다 */
 export const SIDE_TOOLS = ['Read', 'Grep', 'Glob', 'WebFetch', 'WebSearch'];
@@ -18,7 +18,7 @@ export function sidePrompt(quote, text) {
  * 방마다 사이드 채팅 하나. 첫 질문은 방 세션을 갈라(--fork-session) 묻고, 이어 묻기는 갈라진 세션을 잇는다.
  * 서버에는 아무것도 보내지 않는다. 이벤트는 side:event, 끝은 side:done 으로 알린다
  * @param {{emit: (channel: string, payload: object) => void,
- *   getHttp: () => {getTranscript: (roomId: number) => Promise<string|null>},
+ *   getHttp: () => {downloadTranscript: (roomId: number, file: string) => Promise<boolean>},
  *   roomDirOf: (roomId: number) => string, isRunning: (roomId: number) => boolean,
  *   stateOf: (roomId: number) => Promise<any>, modelOf: (roomId: number, state: any) => {model?: string, effort?: string},
  *   claudeBin?: string}} p
@@ -49,8 +49,7 @@ export function createSideChats({ emit, getHttp, roomDirOf, isRunning, stateOf, 
           fork = true;
           if (!isRunning(roomId)) { // 이 맥에서 방 실행이 돌면 그 파일을 덮지 않고 로컬 것을 쓴다
             try {
-              const t = await getHttp().getTranscript(roomId);
-              if (t !== null) writeAtomic(transcriptPath({ cwd: roomDir, sessionId: roomSession }), t);
+              await getHttp().downloadTranscript(roomId, transcriptPath({ cwd: roomDir, sessionId: roomSession }));
             } catch {
               return done(false, 'TRANSCRIPT_FAILED');
             }
@@ -85,6 +84,11 @@ export function createSideChats({ emit, getHttp, roomDirOf, isRunning, stateOf, 
       chat.abort = new AbortController();
       run(roomId, chat, text, quote);
       return { started: true };
+    },
+    /** 방을 나가거나 지웠을 때: 도는 질문을 멈추고 잊는다 */
+    forget: (roomId) => {
+      chats.get(roomId)?.abort?.abort();
+      chats.delete(roomId);
     },
     stop: ({ roomId, sideId }) => {
       const chat = chats.get(roomId);

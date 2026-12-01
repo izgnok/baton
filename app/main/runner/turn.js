@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { MSG } from '@baton/shared/protocol.js';
 import { preflight } from './preflight.js';
-import { pullRoom, collectChanges, transcriptFile, roomDirOf } from './sync.js';
+import { pullRoom, collectChanges, scanShared, fileMark, transcriptFile, roomDirOf } from './sync.js';
 import { buildPrompt, buildSystemPrompt, readDirImports } from './prompt.js';
 import { runClaude } from './claude.js';
 import { startApprovalBridge, ROOM_READ_TOOLS } from './approve.js';
@@ -61,13 +61,17 @@ export function slimEvent(ev) {
  *   model?: string, effort?: string, permissionMode?: string, beforeClaude?: () => unknown, onRateLimit?: (ev: object) => void, onClaudeOutdated?: () => void,
  *   onInjectReady?: (inject: (text: string) => boolean) => void,
  *   onControlReady?: (control: (subtype: string, payload?: object) => Promise<object>) => void,
- *   sharedBase?: () => Map<string, string>|null,
+ *   sharedBase?: () => Map<string, string>|null, onSharedSynced?: (snapshot: Map<string, string>) => Promise<unknown>,
+ *   transcriptMarks?: Map<number, {version: number, sessionId: string, size: number, mtimeMs: number}>,
  *   claudeBin?: string, heartbeatMs?: number, signal?: AbortSignal}} opts
+ * transcriptMarks: 방 → 이 맥이 마지막으로 성공시킨 실행의 대화 원본 지문. 이번 실행이 그 버전·세션에서 시작하고 로컬 파일 지문이 같으면 원본을 받지 않는다.
+ *   실행을 시작할 때 지우고 RUN_FINISH 성공 뒤에만 다시 쓴다(실패·취소·거절 뒤에는 claude 가 덧붙인 잔여가 있을 수 있어 반드시 받는다)
+ * onSharedSynced: RUN_FINISH 성공 뒤 공유 폴더 기준(시작 때 받은 서버 내용 + 이번에 올린 결과)을 넘긴다
  * @returns {Promise<{ok: boolean, error?: string}>}
  */
 export async function runTurn({
   runStart, roomState, roomRepoPaths, client, http, askUser, closeApproval, beforeSync,
-  lastApplied = {}, onCodeApplied, ensureSource, onTool, readDirs = [], repoIndex = [], model, effort, permissionMode = 'auto', beforeClaude, onRateLimit, onClaudeOutdated, onInjectReady, onControlReady, claudeBin, heartbeatMs = 10000, signal, sharedBase,
+  lastApplied = {}, onCodeApplied, ensureSource, onTool, readDirs = [], repoIndex = [], model, effort, permissionMode = 'auto', beforeClaude, onRateLimit, onClaudeOutdated, onInjectReady, onControlReady, claudeBin, heartbeatMs = 10000, signal, sharedBase, onSharedSynced, transcriptMarks,
 }) {
   const { requestId, roomId } = runStart;
   const send = (type, payload) => Promise.resolve().then(() => client.request(type, payload));
@@ -79,6 +83,13 @@ export async function runTurn({
   const alive = () => { if (superseded) throw new Error('SUPERSEDED'); };
   if (signal?.aborted) abort.abort(); else signal?.addEventListener('abort', () => abort.abort(), { once: true });
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'rooms-code-'));
+  const mark = transcriptMarks?.get(roomId);
+  transcriptMarks?.delete(roomId);
+  const keepTranscript = (file) => {
+    const now = fileMark(file);
+    return !!mark && !!now && mark.version === runStart.transcriptVersion && mark.sessionId === runStart.sessionId
+      && now.size === mark.size && now.mtimeMs === mark.mtimeMs;
+  };
   try {
     // 서버는 차례를 넘긴 순간부터 30초를 잰다. 점검·받기가 길어도 끊기지 않게 맨 먼저 시작
     const beat = () => send(MSG.RUN_HEARTBEAT, { requestId })
@@ -103,26 +114,31 @@ export async function runTurn({
     }
     if (!pre.ok) throw new Error(`PREFLIGHT:${pre.results.find((r) => r.block).block}`);
 
-    // 레포마다 방 전용 사본을 서버 코드 상태로 맞춘다. 충돌이면 실행하지 않는다
+    // 레포마다 방 전용 사본을 서버 코드 상태로 맞추고(레포끼리 동시에), 같이 공유 파일·대화 원본을 받는다. 충돌이면 실행하지 않는다.
+    // 하나가 실패해도 전부 끝난 뒤에 던진다(던진 뒤에 공유 폴더·원본을 쓰는 작업이 남지 않게)
     const trees = repos.map((r) => ({ repo: r, source: paths[r.id], wt: worktreePath(roomId, r) }));
     const synced = {}; // repoId → 맞춘 서버 스냅샷
     const stale = []; // 원격에서 최신을 받지 못한 레포
-    for (const t of trees) {
-      const r = await syncRepoCode({
-        http, roomId, repo: t.repo, sourcePath: t.source, worktree: t.wt, lastApplied: lastApplied[t.repo.id] ?? null, tmpDir,
-      });
-      if (r.status === 'conflict') throw new Error('CODE_CONFLICT');
-      synced[t.repo.id] = r.snapshot;
-      if (r.stale) stale.push(t.repo.id);
-    }
+    const roomDir = roomDirOf(roomId);
+    const settled = await Promise.allSettled([
+      ...trees.map(async (t) => {
+        const r = await syncRepoCode({
+          http, roomId, repo: t.repo, sourcePath: t.source, worktree: t.wt, lastApplied: lastApplied[t.repo.id] ?? null, tmpDir,
+        });
+        if (r.status === 'conflict') throw new Error('CODE_CONFLICT');
+        synced[t.repo.id] = r.snapshot;
+        if (r.stale) stale.push(t.repo.id);
+      }),
+      pullRoom({ http, roomId, roomDir, sessionId: runStart.sessionId, base: sharedBase?.() ?? null, keepTranscript }),
+    ]);
+    const failed = settled.find((x) => x.status === 'rejected');
+    if (failed) throw failed.reason;
+    const { snapshot } = settled.at(-1).value;
     alive();
     if (stale.length) {
       const repos = trees.filter((t) => stale.includes(t.repo.id)).map((t) => ({ name: t.repo.name, branch: t.repo.baseBranch }));
       await send(MSG.RUN_EVENT, { requestId, event: { type: 'rooms_fetch_stale', repos } }).catch(() => {});
     }
-
-    const roomDir = roomDirOf(roomId);
-    const { snapshot } = await pullRoom({ http, roomId, roomDir, sessionId: runStart.sessionId, base: sharedBase?.() ?? null });
     const prompt = buildPrompt(runStart);
 
     // 함께 읽는 폴더·내 PC 레포는 읽기만 허용한다(없어진 폴더는 뺀다)
@@ -219,9 +235,11 @@ export async function runTurn({
 
     // 대화 원본은 RUN_FINISH 에 싣지 않고(커질수록 웹소켓 한 메시지에 담기지 않는다) 먼저 흘려 올린다
     const transcriptFileOf = transcriptFile({ cwd: roomDir, sessionId: result.sessionId });
+    const sentMark = fileMark(transcriptFileOf); // 올리기 전 지문(올리는 동안 바뀌면 다음 실행이 받는다)
     const { uploadId: transcriptUploadId } = await http.uploadTranscript(roomId, requestId, transcriptFileOf);
     // 큰 결과 파일도 먼저 흘려 올린다. 실패하면 실행도 실패
-    const collected = collectChanges({ roomDir, snapshot });
+    const files = scanShared(path.join(roomDir, 'shared'));
+    const collected = collectChanges({ roomDir, snapshot, files });
     for (const c of collected.filter((x) => x.big)) await http.uploadShared(roomId, c.path, c.file, null, { force: true });
     const sharedChanges = collected.filter((x) => !x.big);
     const fin = await send(MSG.RUN_FINISH, {
@@ -234,6 +252,12 @@ export async function runTurn({
       if (skipped.has(Number(repoId))) continue;
       try { onCodeApplied?.(Number(repoId), snap); } catch { /* 저장 실패는 이미 끝난 실행을 실패로 만들지 않는다 */ }
     }
+    if (sentMark && fin?.newVersion != null) transcriptMarks?.set(roomId, { version: fin.newVersion, sessionId: result.sessionId, ...sentMark });
+    // 공유 폴더 기준 = 시작 때 받은 서버 내용 + 이번에 올린 것(지운 것은 뺀다). 실행 중 다른 멤버가 바꾼 파일은 넣지 않는다(끝난 뒤 받기가 가져온다)
+    const sha = new Map(files.map((f) => [f.path, f.sha256]));
+    const base = new Map(snapshot);
+    for (const c of collected) if (c.contentBase64 === null) base.delete(c.path); else base.set(c.path, sha.get(c.path));
+    await Promise.resolve().then(() => onSharedSynced?.(base)).catch(() => {}); // 기록 실패는 다음 sync 가 다시 올릴 뿐
     return { ok: true };
   } catch (e) {
     if (superseded) return { ok: false, error: 'SUPERSEDED' }; // 서버가 이미 실패 처리했다

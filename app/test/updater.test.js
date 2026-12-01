@@ -173,3 +173,16 @@ test('서버 commit 과 내 HEAD 비교: 다르면 serverMismatch, 같거나 모
   assert.equal(u.state().serverMismatch, false);
   assert.equal(notes.length, 2);
 });
+
+test('확인이 겹치면(시작 때 start 와 화면의 확인) 진행 중인 약속을 같이 쓰고, 끝난 뒤 다시 부르면 새로 확인한다', async () => {
+  const { u } = make();
+  const before = (await u.check()).count;
+  const p1 = u.check();
+  const p2 = u.check();
+  assert.equal(p1, p2, '진행 중이면 같은 약속(fetch 1번)');
+  await p1;
+  push('later.txt', '나중 변경');
+  const p3 = u.check();
+  assert.notEqual(p3, p1, '끝난 결과는 캐시하지 않는다');
+  assert.equal((await p3).count, before + 1);
+});

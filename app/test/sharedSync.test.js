@@ -18,7 +18,7 @@ function fakeServer(files) {
       fs.mkdirSync(path.dirname(file), { recursive: true });
       fs.writeFileSync(file, files[p]);
     },
-    getTranscript: async () => null,
+    downloadTranscript: async () => false,
     uploadShared: async (_r, p, source, baseSha) => {
       uploads.push([p, baseSha]);
       const cur = files[p] === undefined ? null : sha(files[p]);
@@ -156,4 +156,87 @@ test('올리는 중에 새로 넣은 파일은 이어지는 받기에서 지워�
   assert.equal(fs.readFileSync(path.join(t.shared, 'dropped.md'), 'utf8'), 'late');
   await t.ss.sync(1); // 다음 동기화에서 올라간다
   assert.equal(t.files['dropped.md'], 'late');
+});
+
+test('알림이 몰려도 돌고 있는 것 1개 + 기다리는 것 1개로 합치고, 합쳐진 호출도 부른 뒤의 서버 변경을 받는다', async () => {
+  const t = setup({ 'a.md': 'v1' });
+  await t.ss.sync(1);
+  const orig = t.srv.client.http.getManifest;
+  let calls = 0;
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  // 첫 sync 는 목록을 받은 뒤 멈춘다 → 그 뒤 온 변경은 다음 sync 가 받아야 한다
+  t.srv.client.http.getManifest = async (...a) => { calls++; const m = await orig(...a); if (calls === 1) await gate; return m; };
+  const first = t.ss.sync(1);
+  while (calls === 0) await new Promise((r) => setImmediate(r));
+  t.files['b.md'] = 'b';
+  const rest = Array.from({ length: 50 }, () => t.ss.sync(1));
+  assert.equal(new Set(rest).size, 1, '기다리는 sync 하나로 합쳐진다');
+  assert.notEqual(rest[0], first, '돌고 있는 것에 붙지 않는다');
+  release();
+  await Promise.all([first, ...rest]);
+  assert.equal(calls, 2, '50번 불러도 목록은 2번');
+  assert.equal(fs.readFileSync(path.join(t.shared, 'b.md'), 'utf8'), 'b');
+});
+
+test('markSynced 로 기록한 기준과 같은 파일은 다시 올리지 않고, forget 은 감시를 닫는다', async () => {
+  const roomDir = fs.mkdtempSync(path.join(os.tmpdir(), 'rooms-ss-'));
+  const srv = fakeServer({ 'a.md': 'v1' });
+  const closed = [];
+  const ss = createSharedSync({
+    getClient: () => srv.client, roomDirOf: () => roomDir, isRunning: () => false,
+    watch: () => ({ on() {}, close() { closed.push(1); } }),
+  });
+  await ss.sync(1);
+  // 실행이 RUN_FINISH 로 r.md 를 올렸다고 치자(서버에도 있음)
+  fs.writeFileSync(path.join(roomDir, 'shared', 'r.md'), '결과');
+  srv.uploads.length = 0;
+  Object.assign(srv.client.http, { getManifest: async () => [{ path: 'a.md', sha256: sha('v1') }, { path: 'r.md', sha256: sha('결과') }] });
+  await ss.markSynced(1, new Map([['a.md', sha('v1')], ['r.md', sha('결과')]]));
+  await ss.sync(1);
+  assert.deepEqual(srv.uploads, [], '실행이 올린 파일을 끝난 뒤 다시 올리지 않는다');
+  ss.forget(1);
+  assert.equal(closed.length, 1);
+});
+
+test('받기 목록을 기다리는 사이 직접 고친 파일은 덮이지 않고 충돌 사본으로 남는다', async () => {
+  const t = setup({ 'a.md': 'v1' });
+  await t.ss.sync(1);
+  t.files['a.md'] = 'v2'; // 서버가 고침
+  const orig = t.srv.client.http.getManifest;
+  t.srv.client.http.getManifest = async (...a) => { // 올리기 판정이 끝난 뒤, 목록이 오는 사이 사용자가 고친다
+    const m = await orig(...a);
+    fs.writeFileSync(path.join(t.shared, 'a.md'), 'mine');
+    return m;
+  };
+  await t.ss.sync(1);
+  assert.equal(t.conflicts.length, 1);
+  assert.equal(fs.readFileSync(path.join(t.shared, t.conflicts[0]), 'utf8'), 'mine');
+  assert.equal(fs.readFileSync(path.join(t.shared, 'a.md'), 'utf8'), 'v2');
+});
+
+test('forget 뒤 끝난 동기화는 감시를 되살리지 않고, 방을 다시 열면(revive) 다시 감시한다', async () => {
+  const roomDir = fs.mkdtempSync(path.join(os.tmpdir(), 'rooms-ss-'));
+  const srv = fakeServer({ 'a.md': 'v1' });
+  let watches = 0;
+  const ss = createSharedSync({
+    getClient: () => srv.client, roomDirOf: () => roomDir, isRunning: () => false,
+    watch: () => { watches++; return { on() {}, close() {} }; },
+  });
+  const orig = srv.client.http.getManifest;
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  srv.client.http.getManifest = async (...a) => { const m = await orig(...a); await gate; return m; };
+  const job = ss.sync(1);
+  const queued = ss.sync(1); // 기다리는 sync
+  await new Promise((r) => setImmediate(r));
+  ss.forget(1);
+  release();
+  await Promise.all([job, queued]);
+  assert.equal(watches, 0, '나간 방의 감시를 되살리지 않는다');
+  await ss.sync(1); // 아직 forget 상태 → 아무것도 안 한다
+  assert.equal(watches, 0);
+  ss.revive(1);
+  await ss.sync(1);
+  assert.equal(watches, 1);
 });

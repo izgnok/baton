@@ -49,8 +49,19 @@ export function createService({ emit, relaunch, pathReady }) {
   const controllers = new Map(); // requestId → 실행 중인 claude 에 제어 요청을 보내는 함수
   const runningRooms = new Map(); // roomId → 이 PC 에서 실행 중인 요청 수
   const roomActive = new Map(); // roomId → 이 PC 에서 진행 중인 실행들 {ac, done}. 같은 방 폴더에서 두 실행이 겹치지 않게 하는 데 쓴다
+  const transcriptMarks = new Map(); // roomId → 이 맥이 마지막으로 성공시킨 실행의 대화 원본 지문(같으면 다음 실행이 원본을 받지 않는다)
 
   const toRenderer = (channel, payload) => emit(channel, payload);
+
+  // 설정 바꾸기는 여기 한 곳에서: 내용이 같으면 쓰지 않고, 저장에 실패하면 되돌리고 던진다(바꾼 척하지 않게). 저장했으면 true
+  function updateConfig(fn) {
+    const prev = config;
+    const next = fn(prev);
+    if (JSON.stringify(next) === JSON.stringify(prev)) return false;
+    config = next;
+    try { saveConfig(next); } catch (e) { config = prev; throw e; }
+    return true;
+  }
 
   async function req(type, payload) {
     const c = client;
@@ -85,11 +96,11 @@ export function createService({ emit, relaunch, pathReady }) {
   }
 
   // 방 작업 폴더의 Claude Code 설정에 이 방에서 끈 커넥터를 쓴다
-  const applyDisabledMcp = (roomId) => {
+  const applyDisabledMcp = (roomId, cfg = config) => {
     const dir = roomDirOf(roomId);
     let key = dir;
     try { key = fs.realpathSync(dir); } catch { /* 아직 폴더가 없으면 그대로 */ }
-    return writeDisabledMcp({ dir: key, names: disabledMcpOf(config, roomId) });
+    return writeDisabledMcp({ dir: key, names: disabledMcpOf(cfg, roomId) });
   };
   const mcpCache = new Map(); // roomId → {servers, at}
 
@@ -130,6 +141,8 @@ export function createService({ emit, relaunch, pathReady }) {
           await sharedSync.pushLocal(roomId);
         },
         sharedBase: () => sharedSync.baseOf(roomId),
+        onSharedSynced: (snap) => sharedSync.markSynced(roomId, snap),
+        transcriptMarks,
         lastApplied: config.rooms[roomId]?.code ?? {},
         onCodeApplied: (repoId, snapshot) => setApplied(roomId, repoId, snapshot), // 사본이 맞춰진 서버 스냅샷은 이 맥에만 기록한다
         ensureSource: (repo) => cloneSource(roomId, repo),
@@ -148,8 +161,9 @@ export function createService({ emit, relaunch, pathReady }) {
         onRateLimit: (ev) => {
           const usage = mergeUsage(config.usage, ev, Date.now());
           if (!usage) return;
-          config = { ...config, usage };
-          saveConfig(config);
+          // 사용률이 그대로면(확인 시각만 바뀜) 설정 파일을 다시 쓰지 않는다. 화면의 확인 시각은 갱신한다
+          if (JSON.stringify({ ...usage, updatedAt: 0 }) === JSON.stringify({ ...config.usage, updatedAt: 0 })) config = { ...config, usage };
+          else updateConfig((c) => ({ ...c, usage }));
           toRenderer('usage', usage);
         },
         signal: ac.signal,
@@ -193,6 +207,7 @@ export function createService({ emit, relaunch, pathReady }) {
   function connectClient() {
     client?.close();
     client = null;
+    transcriptMarks.clear(); // 다른 서버·계정이면 방 id·버전이 겹칠 수 있다
     if (!config.serverUrl || !config.token) return;
     const c = createServerClient({ serverUrl: config.serverUrl, token: config.token });
     client = c;
@@ -213,10 +228,11 @@ export function createService({ emit, relaunch, pathReady }) {
         rescanIfMissing();
         cloneMissing(roomId, m.state);
         if (prev) onReposChanged(roomId, prev, m.state);
-      } else if (m.type === MSG.ROOM_DELETE) roomCache.delete(m.roomId);
+      } else if (m.type === MSG.ROOM_DELETE) forgetRoom(m.roomId);
       // 다른 사람이 공유 파일을 바꿨으면 이 PC 에 받아 둔 방만 다시 맞춘다
       else if (m.type === MSG.SHARED_CHANGED && fs.existsSync(roomDirOf(m.roomId))) {
-        syncShared(m.roomId).catch((e) => console.error('공유 파일 받기 실패', e));
+        // 받은 뒤에 화면에 알린다(먼저 알리면 미리보기·시각화 카드가 옛 로컬 사본을 읽는다)
+        return void syncShared(m.roomId).catch((e) => console.error('공유 파일 받기 실패', e)).finally(() => toRenderer('rooms:event', m));
       } else if (m.type === MSG.CODE_CHANGED) onCodeChanged(m);
       if (m.type === MSG.RUN_START) return void handleRunStart(m.runStart);
       if (m.type === MSG.RUN_CANCEL) return void runs.get(Number(m.requestId))?.abort();
@@ -228,8 +244,7 @@ export function createService({ emit, relaunch, pathReady }) {
 
   // 레포를 연결하고, 그 위쪽의 CLAUDE.md·.claude 폴더를 함께 읽는 폴더에 넣는다
   function linkLocal(roomId, repoId, localPath) {
-    config = addReadDirs(setRepoPath(config, roomId, repoId, localPath), roomId, detectReadDirs(localPath, os.homedir()));
-    saveConfig(config);
+    updateConfig((c) => addReadDirs(setRepoPath(c, roomId, repoId, localPath), roomId, detectReadDirs(localPath, os.homedir())));
   }
 
   // 연결 안 된 방 레포 중 내 PC 레포 목록에 같은 원격 주소가 있는 것을 자동 연결한다. 바뀌었으면 true
@@ -248,8 +263,7 @@ export function createService({ emit, relaunch, pathReady }) {
   // 사본이 마지막으로 맞춰진 서버 스냅샷을 이 맥 설정에 기록한다(바뀌었을 때만)
   function setApplied(roomId, repoId, snapshot) {
     if ((config.rooms[roomId]?.code?.[repoId] ?? null) === (snapshot ?? null)) return;
-    config = setCodeApplied(config, roomId, repoId, snapshot);
-    saveConfig(config);
+    updateConfig((c) => setCodeApplied(c, roomId, repoId, snapshot));
   }
 
   // ---- 공유 사본 맞추기 ----
@@ -482,8 +496,7 @@ export function createService({ emit, relaunch, pathReady }) {
   function rescan() {
     scanning ??= (async () => {
       const repos = await scanRepos({});
-      config = { ...config, repoIndex: { scannedAt: Date.now(), repos } };
-      saveConfig(config);
+      updateConfig((c) => ({ ...c, repoIndex: { scannedAt: Date.now(), repos } }));
       for (const [roomId, state] of roomCache) {
         if (autoLink(roomId, state)) toRenderer('rooms:event', { type: 'local.repos', roomId });
         sendMemberStatus(roomId);
@@ -523,8 +536,7 @@ export function createService({ emit, relaunch, pathReady }) {
     usageAt = Date.now();
     const found = await fetchUsage().catch(() => undefined);
     if (!found) return false;
-    config = { ...config, usage: { ...config.usage, ...found, updatedAt: Date.now() } };
-    saveConfig(config);
+    updateConfig((c) => ({ ...c, usage: { ...c.usage, ...found, updatedAt: Date.now() } }));
     toRenderer('usage', config.usage);
     return true;
   }
@@ -566,6 +578,15 @@ export function createService({ emit, relaunch, pathReady }) {
     stateOf,
     modelOf: (roomId, state) => effectiveModel(config, roomId, state?.room),
   });
+
+  // 나가거나 지운 방: 캐시·감시·사이드 채팅을 버린다(나간 방에 상태 알림·홈 훑기가 계속 가지 않게)
+  function forgetRoom(roomId) {
+    roomCache.delete(roomId);
+    mcpCache.delete(roomId);
+    transcriptMarks.delete(roomId);
+    sideChats.forget(roomId);
+    sharedSync.forget(roomId);
+  }
 
   // 방 레포들의 작업 폴더를 지운다. 안 올린 변경이 있어 남긴 것만 목록으로 돌려준다
   async function cleanWorktrees(roomId, repos) {
@@ -611,8 +632,7 @@ export function createService({ emit, relaunch, pathReady }) {
 
   async function authenticate(fn, { serverUrl, ...body }) {
     const { token, user } = await fn(serverUrl, body);
-    config = { ...config, serverUrl, token, user };
-    saveConfig(config);
+    updateConfig((c) => ({ ...c, serverUrl, token, user }));
     connectClient();
     return user;
   }
@@ -620,16 +640,13 @@ export function createService({ emit, relaunch, pathReady }) {
   const handlers = {
     getConfig: () => ({ serverUrl: config.serverUrl, loggedIn: !!config.token, user: config.user ?? null, hostServer: !!config.hostServer }),
     setHostServer: ({ on }) => {
-      config = { ...config, hostServer: !!on };
-      saveConfig(config);
+      updateConfig((c) => ({ ...c, hostServer: !!on }));
       return { hostServer: config.hostServer };
     },
     signup: (a) => authenticate(signup, a),
     login: (a) => authenticate(login, a),
     logout: () => {
-      const { user, token, ...rest } = config;
-      config = { ...rest, token: null };
-      saveConfig(config);
+      updateConfig(({ user, token, ...rest }) => ({ ...rest, token: null }));
       client?.close();
       client = null;
       roomCache.clear();
@@ -649,10 +666,12 @@ export function createService({ emit, relaunch, pathReady }) {
     leaveRoom: async (a) => {
       const repos = (await stateOf(a.roomId).catch(() => null))?.repos ?? [];
       await req(MSG.ROOM_LEAVE, a);
+      forgetRoom(a.roomId);
       cleanInBackground(a.roomId, repos);
     },
     openRoom: async (a) => {
       const data = await req(MSG.ROOM_OPEN, a);
+      sharedSync.revive(Number(a.roomId)); // 나갔다 다시 들어온 방은 동기화·감시를 다시 한다
       roomCache.set(a.roomId, data.state);
       autoLink(a.roomId, data.state);
       sendMemberStatus(a.roomId);
@@ -664,12 +683,10 @@ export function createService({ emit, relaunch, pathReady }) {
     // 채팅 맨 위에서 이전 기록 더 불러오기: { messages, hasMore }
     loadOlder: ({ roomId, beforeId }) => req(MSG.ROOM_HISTORY, { roomId, beforeId }),
     setRoomModel: ({ roomId, model, effort }) => {
-      config = setRoomModel(config, roomId, model, effort);
-      saveConfig(config);
+      updateConfig((c) => setRoomModel(c, roomId, model, effort));
     },
     setRoomPermission: ({ roomId, mode }) => {
-      config = setRoomPermission(config, roomId, mode);
-      saveConfig(config);
+      updateConfig((c) => setRoomPermission(c, roomId, mode));
     },
     // 커넥터 목록: 캐시를 바로(없으면 null), 새로 읽기는 8초쯤 걸린다. 끈 목록은 이 맥 설정이 기준
     mcpCached: ({ roomId }) => ({ ...(mcpCache.get(roomId) ?? { servers: null, at: 0 }), disabled: disabledMcpOf(config, roomId) }),
@@ -684,11 +701,11 @@ export function createService({ emit, relaunch, pathReady }) {
     mcpLogin: ({ roomId, name }) => loginMcp({ cwd: roomDirOf(roomId), name }),
     setMcpEnabled: ({ roomId, name, enabled }) => {
       if (typeof name !== 'string' || !name || typeof enabled !== 'boolean') throw new Error('INVALID_INPUT');
-      const next = setMcpEnabled(config, roomId, name, enabled);
-      const prev = config;
-      config = next;
-      try { applyDisabledMcp(roomId); } catch (e) { config = prev; throw e; } // 설정 파일에 못 쓰면 바꾼 척하지 않는다
-      saveConfig(config);
+      updateConfig((c) => {
+        const next = setMcpEnabled(c, roomId, name, enabled);
+        applyDisabledMcp(roomId, next); // 설정 파일에 못 쓰면 바꾼 척하지 않는다(던지면 config 그대로)
+        return next;
+      });
       return disabledMcpOf(config, roomId);
     },
     setRoomSettings: (a) => req(MSG.ROOM_SETTINGS, a),
@@ -711,6 +728,7 @@ export function createService({ emit, relaunch, pathReady }) {
     deleteRoom: async (a) => {
       const repos = (await stateOf(a.roomId).catch(() => null))?.repos ?? [];
       await req(MSG.ROOM_DELETE, a);
+      forgetRoom(a.roomId);
       cleanInBackground(a.roomId, repos);
     },
     sendMessage: (a) => req(MSG.CHAT_SEND, a),
@@ -724,14 +742,12 @@ export function createService({ emit, relaunch, pathReady }) {
     addReadDir: ({ roomId, path: p }) => {
       if (typeof p !== 'string' || !path.isAbsolute(p)) throw new Error('INVALID_INPUT');
       if (!isDir(p)) throw new Error('NOT_FOUND');
-      config = addReadDirs(config, roomId, [path.resolve(p)]);
-      saveConfig(config);
+      updateConfig((c) => addReadDirs(c, roomId, [path.resolve(p)]));
       sendMemberStatus(roomId);
       return config.rooms[roomId].readDirs;
     },
     removeReadDir: ({ roomId, path: p }) => {
-      config = removeReadDir(config, roomId, p);
-      saveConfig(config);
+      updateConfig((c) => removeReadDir(c, roomId, p));
       sendMemberStatus(roomId);
       return config.rooms[roomId]?.readDirs ?? [];
     },
@@ -747,9 +763,11 @@ export function createService({ emit, relaunch, pathReady }) {
       if (!client) throw new Error('NOT_LOGGED_IN');
       return client.http.getManifest(roomId);
     },
+    // 목록은 바로 돌려주고 동기화는 뒤에서 한다(반드시 시작한다 — 미리보기 저장이 이 호출로 올리기를 일으킨다).
+    // 새로 올라간 내 파일은 서버의 shared.changed 알림으로 목록이 다시 읽힐 때 뜬다
     listShared: async ({ roomId }) => {
       if (!client) throw new Error('NOT_LOGGED_IN');
-      await syncShared(roomId).catch((e) => console.error('공유 파일 받기 실패', e));
+      syncShared(roomId).catch((e) => console.error('공유 파일 받기 실패', e));
       return client.http.getManifest(roomId);
     },
     // 공유 파일의 경로와 reveal(Finder 에서 보여 주기) 여부를 돌려준다. path 가 없으면 공유 폴더. 여는 일은 앱 쪽

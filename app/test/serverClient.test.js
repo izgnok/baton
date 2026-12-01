@@ -87,13 +87,16 @@ test('http 3종: 204 는 null, manifest, 파일, 없는 파일 NOT_FOUND', async
   const a = await newUser();
   const A = await connectedClient(a.token);
   const room = await A.request(MSG.ROOM_CREATE, { name: '방' });
-  assert.equal(await A.http.getTranscript(room.id), null);
+  const tfile = path.join(dataDir, 'got', 't.jsonl');
+  assert.equal(await A.http.downloadTranscript(room.id, tfile), false);
+  assert.equal(fs.existsSync(tfile), false);
   assert.deepEqual(await A.http.getManifest(room.id), []);
   const roomDir = path.join(dataDir, 'rooms', String(room.id));
   fs.mkdirSync(path.join(roomDir, 'shared', 'memory'), { recursive: true });
   fs.writeFileSync(path.join(roomDir, 'transcript.jsonl'), '{"a":1}\n');
   fs.writeFileSync(path.join(roomDir, 'shared', 'memory', '메모.md'), '한글');
-  assert.equal(await A.http.getTranscript(room.id), '{"a":1}\n');
+  assert.equal(await A.http.downloadTranscript(room.id, tfile), true);
+  assert.equal(fs.readFileSync(tfile, 'utf8'), '{"a":1}\n');
   assert.deepEqual((await A.http.getManifest(room.id)).map((f) => f.path), ['memory/메모.md']);
   assert.equal((await A.http.getShared(room.id, 'memory/메모.md')).toString(), '한글');
   await assert.rejects(A.http.getShared(room.id, 'no.md'), { message: 'NOT_FOUND' });

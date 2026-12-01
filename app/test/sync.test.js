@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import {
-  encodeProjectDir, transcriptPath, roomDirOf, pullRoom, collectChanges, transcriptFile,
+  encodeProjectDir, transcriptPath, roomDirOf, pullRoom, collectChanges, transcriptFile, scanShared, _test,
 } from '../main/runner/sync.js';
 
 const sha = (s) => createHash('sha256').update(s).digest('hex');
@@ -27,7 +27,13 @@ function fakeHttp({ transcript = null, files = {} } = {}) {
   const calls = { transcript: 0, manifest: 0, shared: [] };
   return {
     calls,
-    getTranscript: async () => (calls.transcript++, transcript),
+    downloadTranscript: async (_id, file) => {
+      calls.transcript++;
+      if (transcript === null) return false;
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, transcript);
+      return true;
+    },
     getManifest: async () => (calls.manifest++, Object.entries(files).map(([p, c]) => ({ path: p, sha256: sha(c) }))),
     downloadShared: async (_id, p, file) => {
       calls.shared.push(p);
@@ -226,4 +232,58 @@ test('세션 ID 가 UUID 가 아니면 BAD_SESSION_ID, 아무것도 쓰지 않�
   );
   assert.throws(() => transcriptPath({ cwd: roomDir, sessionId: 'sess-1' }), { message: 'BAD_SESSION_ID' });
   assert.equal(fs.existsSync('/tmp/rooms-evil.jsonl'), false);
+});
+
+test('공유 파일 받기는 동시에 최대 8개, 하나가 실패하면 받는 중인 것이 끝난 뒤에 던진다', async () => {
+  const roomDir = roomDirOf(1);
+  const files = Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`f${i}.md`, `c${i}`]));
+  const http = fakeHttp({ files });
+  let now = 0;
+  let max = 0;
+  const orig = http.downloadShared;
+  http.downloadShared = async (...a) => {
+    max = Math.max(max, ++now);
+    await new Promise((r) => setTimeout(r, 5));
+    await orig(...a);
+    now--;
+  };
+  await pullRoom({ http, roomId: 1, roomDir, sessionId: null });
+  assert.equal(max, 8);
+  assert.equal(http.calls.shared.length, 40);
+
+  // 실패: f3 이 실패해도 이미 받는 중인 것은 끝까지 기다리고, 새로 꺼내지는 않는다
+  fs.rmSync(path.join(roomDir, 'shared'), { recursive: true });
+  const http2 = fakeHttp({ files });
+  let inFlight = 0;
+  const orig2 = http2.downloadShared;
+  http2.downloadShared = async (id, p, file) => {
+    inFlight++;
+    await new Promise((r) => setTimeout(r, p === 'f3.md' ? 1 : 20));
+    inFlight--;
+    if (p === 'f3.md') throw new Error('BOOM');
+    await orig2(id, p, file);
+  };
+  await assert.rejects(pullRoom({ http: http2, roomId: 1, roomDir, sessionId: null }), { message: 'BOOM' });
+  assert.equal(inFlight, 0, '던질 때 도는 받기가 없다');
+  assert.ok(http2.calls.shared.length < 40, '실패 뒤 새 받기를 시작하지 않는다');
+});
+
+test('해시 캐시는 이번에 훑은 경로만 남긴다(지운 파일 항목이 쌓이지 않음)', async () => {
+  const shared = path.join(roomDirOf(1), 'shared');
+  fs.mkdirSync(shared, { recursive: true });
+  for (let i = 0; i < 5; i++) fs.writeFileSync(path.join(shared, `x${i}.md`), String(i));
+  scanShared(shared);
+  assert.equal(_test.hashCaches.get(shared).size, 5);
+  for (let i = 0; i < 4; i++) fs.rmSync(path.join(shared, `x${i}.md`));
+  scanShared(shared);
+  assert.equal(_test.hashCaches.get(shared).size, 1);
+});
+
+test('keepTranscript 가 true 면 대화 원본을 받지 않는다', async () => {
+  const roomDir = roomDirOf(1);
+  const http = fakeHttp({ transcript: 'T' });
+  await pullRoom({ http, roomId: 1, roomDir, sessionId: '11111111-2222-4333-8444-555555555555', keepTranscript: () => true });
+  assert.equal(http.calls.transcript, 0);
+  await pullRoom({ http, roomId: 1, roomDir, sessionId: '11111111-2222-4333-8444-555555555555', keepTranscript: () => false });
+  assert.equal(http.calls.transcript, 1);
 });

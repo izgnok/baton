@@ -26,16 +26,21 @@ export function createUpdater({ root, isBusy, relaunch, notify, install = src.np
     notify(state);
   };
 
-  async function check() {
-    try {
-      const head = await src.sourceHead(root);
-      if (!head) return state; // git 최상위가 아니면 확인하지 않는다
-      const { count, subjects } = await src.fetchBehind(root);
-      set({ count, subjects, rebuild: await needsRebuild(head) });
-    } catch (e) {
-      log.warn(`업데이트 확인 실패: ${e.message}`);
-    }
-    return state;
+  // 진행 중인 확인이 있으면 그 약속을 같이 쓴다(시작 때 start 와 화면의 확인이 겹쳐도 fetch 1번). 끝난 결과는 캐시하지 않는다 — [업데이트 확인]은 늘 새로 본다
+  let checking = null;
+  function check() {
+    checking ??= (async () => {
+      try {
+        const head = await src.sourceHead(root);
+        if (!head) return state; // git 최상위가 아니면 확인하지 않는다
+        const { count, subjects } = await src.fetchBehind(root);
+        set({ count, subjects, rebuild: await needsRebuild(head) });
+      } catch (e) {
+        log.warn(`업데이트 확인 실패: ${e.message}`);
+      }
+      return state;
+    })().finally(() => { checking = null; });
+    return checking;
   }
 
   async function recheckServer() {

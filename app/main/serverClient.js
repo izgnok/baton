@@ -184,26 +184,31 @@ export function createServerClient({ serverUrl, token, WebSocketImpl = WebSocket
     return res;
   }
 
+  // 응답 본문을 file 로 흘려 저장한다(메모리에 모으지 않음). 임시 파일에 받은 뒤 rename, 실패하면 임시 파일을 지우고 던진다
+  async function saveBody(res, file) {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    const tmp = path.join(path.dirname(file), `.tmp-${randomBytes(6).toString('hex')}`);
+    try {
+      await pipeline(Readable.fromWeb(res.body), fs.createWriteStream(tmp));
+      fs.renameSync(tmp, file);
+    } catch (e) {
+      fs.rmSync(tmp, { force: true });
+      throw e;
+    }
+  }
+
   const http = {
-    getTranscript: async (roomId) => {
-      const r = await get(`/rooms/${roomId}/transcript`);
-      return r.status === 204 ? null : r.text();
+    /** 대화 원본을 file 로 흘려 받는다. 서버에 원본이 없으면(204) 아무것도 안 쓰고 false */
+    downloadTranscript: async (roomId, file) => {
+      const res = await get(`/rooms/${roomId}/transcript`);
+      if (res.status === 204) return false;
+      await saveBody(res, file);
+      return true;
     },
     getManifest: async (roomId) => (await get(`/rooms/${roomId}/shared-manifest`)).json(),
     getShared: async (roomId, p) => Buffer.from(await (await get(`/rooms/${roomId}/shared?path=${encodeURIComponent(p)}`)).arrayBuffer()),
-    /** 공유 파일을 file 로 흘려 저장한다(메모리에 모으지 않음). 임시 파일에 받은 뒤 rename, 실패하면 임시 파일을 지우고 던진다 */
-    downloadShared: async (roomId, p, file) => {
-      const res = await get(`/rooms/${roomId}/shared?path=${encodeURIComponent(p)}`);
-      fs.mkdirSync(path.dirname(file), { recursive: true });
-      const tmp = path.join(path.dirname(file), `.tmp-${randomBytes(6).toString('hex')}`);
-      try {
-        await pipeline(Readable.fromWeb(res.body), fs.createWriteStream(tmp));
-        fs.renameSync(tmp, file);
-      } catch (e) {
-        fs.rmSync(tmp, { force: true });
-        throw e;
-      }
-    },
+    /** 공유 파일을 file 로 흘려 저장한다(임시 파일 → rename) */
+    downloadShared: async (roomId, p, file) => saveBody(await get(`/rooms/${roomId}/shared?path=${encodeURIComponent(p)}`), file),
     /**
      * 공유 파일을 흘려 올린다. source 는 파일 경로(스트림) 또는 Buffer. baseSha 는 올리기 전 내용의 sha(새 파일이면 null).
      * force 면 충돌 검사 없이 덮는다 → {applied, conflict}. 서버 상한을 넘으면 FILE_TOO_LARGE

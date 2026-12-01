@@ -41,7 +41,16 @@ function setup({ session = ROOM_S, running = false, transcript = async () => 'T'
   };
   const sides = createSideChats({
     emit,
-    getHttp: () => ({ getTranscript: async (id) => { calls.transcript++; return transcript(id); } }),
+    getHttp: () => ({
+      downloadTranscript: async (id, file) => {
+        calls.transcript++;
+        const t = await transcript(id);
+        if (t === null) return false;
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        fs.writeFileSync(file, t);
+        return true;
+      },
+    }),
     roomDirOf: () => roomDir,
     isRunning: () => running,
     stateOf: async () => ({ room: { claudeSessionId: session } }),
