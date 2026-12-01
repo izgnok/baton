@@ -37,11 +37,14 @@ struct ChatView: View {
                         .background(GeometryReader { g in Color.clear.preference(key: BottomKey.self, value: g.frame(in: .named("chat")).minY) })
                 }
                 .padding(.horizontal, 20)
+                // 짧은 대화도 위에서부터 쌓이게 내용 높이를 칸 높이 이상으로(아래 기준점이어도 위가 비지 않는다)
+                .frame(minHeight: frame.height, alignment: .top)
                 .environment(\.chatWidth, max(320, width - 40))
                 .environment(model)
             }
-            // 메시지는 위에서부터 쌓는다(defaultScrollAnchor(.bottom) 이면 짧은 대화가 아래로 붙어 위가 빈다).
-            // 방을 열면 읽기가 끝날 때 stick 으로 맨 아래로 내려간다
+            // 맨 아래에 있을 때는 아래 기준: 지연 목록이 짐작한 높이와 실제 높이가 달라도 맨 아래에 붙어 있다(빈 화면 방지).
+            // 위로 올려 읽는 중에는 위 기준이라 새 내용이 와도 보던 곳이 밀리지 않는다
+            .defaultScrollAnchor(reading ? .top : .bottom)
             .coordinateSpace(name: "chat")
             .background(GeometryReader { g in
                 Color.clear.preference(key: WidthKey.self, value: g.size.width)
@@ -124,13 +127,14 @@ struct ChatView: View {
         }
     }
 
-    /// 지연 목록은 아직 안 만든 줄의 높이를 짐작으로 두므로, 한 번 내려간 뒤 실제 높이가 잡히면 한 번 더 맞춘다
+    /// 지연 목록은 아직 안 만든 줄의 높이를 짐작으로 두므로, 내려간 뒤 실제 높이가 잡힐 때마다 다시 맞춘다.
+    /// 목표는 마지막 줄(맨 아래 여백 줄은 짐작 위치가 내용 밖일 수 있다)
     private func scrollToBottom(_ proxy: ScrollViewProxy) {
         Task {
-            try? await Task.sleep(for: .milliseconds(50)) // 새 내용의 높이가 잡힌 뒤
-            proxy.scrollTo("bottom", anchor: .bottom)
-            try? await Task.sleep(for: .milliseconds(150))
-            proxy.scrollTo("bottom", anchor: .bottom)
+            for ms in [50, 150, 300] {
+                try? await Task.sleep(for: .milliseconds(ms))
+                if let last = model.rows.last?.id { proxy.scrollTo(last, anchor: .bottom) } else { proxy.scrollTo("bottom", anchor: .bottom) }
+            }
         }
     }
 }
