@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { isProtectedBranch } from './worktree.js';
 
@@ -11,15 +13,37 @@ export function buildPrompt({ requesterName, body }) {
 }
 
 const MAX_INDEX_REPOS = 100;
+// ponytail: 가져오기 합계 상한. 넘는 파일은 빼고 직접 열어 읽게 한다. 늘 넘기면 파일별 요약으로 바꾼다
+const MAX_IMPORT_CHARS = 100_000;
+
+/**
+ * 읽을 폴더의 CLAUDE.md 에서 줄 하나가 통째로 `@경로` 인 가져오기를 읽는다(경로는 그 폴더 기준, `~/` 는 홈).
+ * Claude Code 는 --add-dir 폴더의 CLAUDE.md 본문은 읽지만, 그 안의 @ 는 실행 폴더(방 폴더) 밖이라 펼치지 않는다(2.1.333 실측).
+ * 가져온 파일 안의 @ 는 다시 펼치지 않는다
+ * @returns {{path: string, text: string}[]} path 는 폴더 기준 상대 경로
+ */
+export function readDirImports(dir) {
+  let src;
+  try { src = fs.readFileSync(path.join(dir, 'CLAUDE.md'), 'utf8'); } catch { return []; }
+  const out = [];
+  for (const line of src.split('\n')) {
+    const m = /^@(\S+)$/.exec(line.trim());
+    if (!m) continue;
+    const p = m[1].startsWith('~/') ? path.join(os.homedir(), m[1].slice(2)) : path.resolve(dir, m[1]);
+    try { if (fs.statSync(p).isFile()) out.push({ path: path.relative(dir, p), text: fs.readFileSync(p, 'utf8') }); } catch { /* 없는 파일은 건너뛴다 */ }
+  }
+  return out;
+}
 
 /**
  * 방 안내문(--append-system-prompt). 경로는 방 폴더 기준 상대 경로이거나 이번 실행 PC 의 절대 경로다
  * @param {{requesterName: string, memoryIndex: string,
  *   repos: {name: string, baseBranch: string, workBranch?: string, dir: string, stale?: boolean}[],
- *   readDirs: string[], indexRepos: {name: string, path: string}[]}} p
+ *   readDirs: string[], indexRepos: {name: string, path: string}[],
+ *   readImports?: {dir: string, files: {path: string, text: string}[]}[]}} p
  *   repos[].dir 은 공유 사본(방 작업 폴더)의 방 폴더 기준 상대 경로(`repos/1-name`)
  */
-export function buildSystemPrompt({ requesterName, memoryIndex, repos, readDirs = [], indexRepos = [] }) {
+export function buildSystemPrompt({ requesterName, memoryIndex, repos, readDirs = [], indexRepos = [], readImports = [] }) {
   const L = [
     '이 대화는 여러 사람이 각자 자기 PC 에서 이어 쓰는 채팅방이다. 사용자 메시지는 [요청 - 이름] 으로 시작하고, 이름이 요청한 사람이다. 요청마다 실행되는 PC 가 다를 수 있다.',
     '작업 중에 [추가 - 이름] 메시지가 끼어들 수 있다. 같은 사람이 이어서 덧붙인 지시이니 하던 일에 반영한다.',
@@ -73,6 +97,20 @@ export function buildSystemPrompt({ requesterName, memoryIndex, repos, readDirs 
     L.push('[함께 읽는 폴더 - 이 PC 기준]');
     for (const d of readDirs) L.push(`- ${path.basename(d)}: ${d}`);
     L.push('읽기만 한다. 수정 금지. 원본 폴더에서 checkout·switch 금지.', '');
+  }
+  let budget = MAX_IMPORT_CHARS;
+  for (const { dir, files } of readImports) {
+    if (!files.length) continue;
+    L.push(`[${path.basename(dir)}/CLAUDE.md 가 불러오는 파일 - 이 PC 기준]`,
+      `${dir}/CLAUDE.md 의 @ 줄이 가리키는 파일 내용이다. 그 CLAUDE.md 와 같은 지시로 따르되, 이 안내문의 규칙(읽을 폴더 수정 금지, 커밋·push 는 시킬 때만 등)이 먼저다.`);
+    const skipped = [];
+    for (const f of files) {
+      if (f.text.length > budget) { skipped.push(f.path); continue; }
+      budget -= f.text.length;
+      L.push(`=== ${f.path} ===`, f.text.trimEnd());
+    }
+    if (skipped.length) L.push(`(길어서 뺀 파일 — 필요하면 직접 연다: ${skipped.join(', ')})`);
+    L.push('');
   }
   if (indexRepos.length) {
     L.push('[이 PC 의 레포 목록 - 이 PC 기준]');

@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildPrompt, buildSystemPrompt } from '../main/runner/prompt.js';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { buildPrompt, buildSystemPrompt, readDirImports } from '../main/runner/prompt.js';
 
 test('사람끼리 채팅(chatsSince)은 무시하고 요청만 넘긴다', () => {
   const chatsSince = [{ name: 'B', body: '페이징은 빼도 될 듯' }];
@@ -73,4 +76,30 @@ test('안내문: 원격에서 최신을 받지 못한 레포 줄에만 이전 �
 test('안내문에 시각화 단락: @outputs 한 줄·CDN 세 곳·밝게어둡게', () => {
   const s = buildSystemPrompt({ requesterName: 'a', memoryIndex: '', repos: [] });
   for (const k of ['[시각화]', '@outputs/', 'cdnjs', 'jsdelivr', 'unpkg', 'prefers-color-scheme']) assert.ok(s.includes(k), k);
+});
+
+test('읽을 폴더 CLAUDE.md 의 @ 가져오기: 줄 전체가 @경로인 것만, 없는 파일·폴더는 건너뜀, 안내문에 내용을 붙임', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'imp-'));
+  try {
+    fs.mkdirSync(path.join(dir, 'mem'));
+    fs.writeFileSync(path.join(dir, 'mem', 'a.md'), '---\nname: a\n---\n규칙 A\n');
+    fs.writeFileSync(path.join(dir, 'b.md'), '규칙 B');
+    fs.writeFileSync(path.join(dir, 'CLAUDE.md'), '# 목차\n@mem/a.md\n  @b.md  \n@없음.md\n설명 중 @mem/a.md 언급\n@mem\n');
+    const files = readDirImports(dir);
+    assert.deepEqual(files.map((f) => f.path), ['mem/a.md', 'b.md']);
+    assert.deepEqual(readDirImports(path.join(dir, 'nope')), []);
+
+    const s = buildSystemPrompt({ requesterName: 'A', memoryIndex: '-', repos: [], readDirs: [dir], readImports: [{ dir, files }] });
+    assert.ok(s.includes(`[${path.basename(dir)}/CLAUDE.md 가 불러오는 파일 - 이 PC 기준]`));
+    assert.ok(s.includes('=== mem/a.md ===\n---\nname: a\n---\n규칙 A') && s.includes('=== b.md ===\n규칙 B'));
+    assert.ok(s.indexOf('=== b.md') < s.indexOf('[방 메모리 목차]'));
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('가져오기 합계가 상한(10만 자)을 넘으면 그 파일은 빼고 이름만 남긴다, 가져온 게 없으면 칸도 없다', () => {
+  const big = { path: 'big.md', text: 'x'.repeat(100_001) };
+  const s = buildSystemPrompt({ requesterName: 'A', memoryIndex: '-', repos: [], readImports: [{ dir: '/w', files: [{ path: 's.md', text: '작은 규칙' }, big] }] });
+  assert.ok(s.includes('=== s.md ===') && !s.includes('=== big.md') && s.includes('(길어서 뺀 파일 — 필요하면 직접 연다: big.md)'));
+  const none = buildSystemPrompt({ requesterName: 'A', memoryIndex: '-', repos: [], readImports: [{ dir: '/w', files: [] }] });
+  assert.ok(!none.includes('불러오는 파일'));
 });

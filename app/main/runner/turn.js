@@ -4,7 +4,7 @@ import path from 'node:path';
 import { MSG } from '@baton/shared/protocol.js';
 import { preflight } from './preflight.js';
 import { pullRoom, collectChanges, readTranscript, roomDirOf } from './sync.js';
-import { buildPrompt, buildSystemPrompt } from './prompt.js';
+import { buildPrompt, buildSystemPrompt, readDirImports } from './prompt.js';
 import { runClaude } from './claude.js';
 import { startApprovalBridge, ROOM_READ_TOOLS } from './approve.js';
 import { pendingChanges, worktreePath, fetchBranch } from './worktree.js';
@@ -97,6 +97,7 @@ export async function runTurn({
       memoryIndex: memoryIndexOf(roomDir),
       repos: trees.map((t) => ({ name: t.repo.name, baseBranch: t.repo.baseBranch, workBranch: t.repo.workBranch, dir: path.relative(roomDir, t.wt), stale: stale.includes(t.repo.id) })),
       readDirs: readable,
+      readImports: readable.map((dir) => ({ dir, files: readDirImports(dir) })),
       indexRepos: repoIndex.map((r) => ({ name: r.name, path: r.path })),
     });
     const readPaths = [...new Set([...repoIndex.map((r) => r.path), ...readable])];
