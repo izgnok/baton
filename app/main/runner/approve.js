@@ -8,9 +8,9 @@ import { fileURLToPath } from 'node:url';
 const MCP_SCRIPT = path.join(path.dirname(fileURLToPath(import.meta.url)), 'approveMcp.js');
 
 // 방 도구 이름(approveMcp.js 의 registerTool 이름과 같다)
-export const ROOM_TOOLS = ['room_repos', 'local_repos', 'room_set_repo', 'room_remove_repo', 'room_open_folder', 'room_relink', 'room_reclone'];
+export const ROOM_TOOLS = ['room_repos', 'local_repos', 'room_set_repo', 'room_remove_repo', 'room_open_folder', 'room_relink', 'room_reclone', 'plan'];
 // 승인 없이 허용할 읽기 전용 방 도구(allowedTools 에 넣는 이름)
-export const ROOM_READ_TOOLS = ['mcp__rooms__room_repos', 'mcp__rooms__local_repos', 'mcp__rooms__room_open_folder'];
+export const ROOM_READ_TOOLS = ['mcp__rooms__room_repos', 'mcp__rooms__local_repos', 'mcp__rooms__room_open_folder', 'mcp__rooms__plan'];
 
 /**
  * 승인 다리: claude 의 MCP 서버가 로컬 HTTP 로 물어 오면 askUser 로 전달한다

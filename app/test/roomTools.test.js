@@ -185,6 +185,16 @@ test('room_reclone: 사본 삭제 후 동기화, removeCopy 실패 사유 전달
   await assert.rejects(ok.tools('room_reclone', { repoId: 4 }), /방에 #4 레포가 없어요/);
 });
 
+test('plan: 항목 검증 후 ok, 개수·내용·상태가 틀리면 거부', async () => {
+  const { tools } = setup();
+  const it = (status = 'pending', content = '할 일') => ({ content, status });
+  assert.equal(await tools('plan', { items: [it('completed'), it('in_progress'), it()] }), 'ok');
+  assert.equal(await tools('plan', { items: Array.from({ length: 20 }, () => it()) }), 'ok');
+  for (const items of [undefined, [], Array.from({ length: 21 }, () => it()), [it('pending', ' ')], [it('pending', 'a'.repeat(201))], [it('done')]]) {
+    await assert.rejects(tools('plan', { items }), /할 일|상태/);
+  }
+});
+
 test('모르는 도구 이름은 거부', async () => {
   await assert.rejects(setup().tools('nope', {}), /알 수 없는 방 도구/);
 });

@@ -327,6 +327,13 @@ export async function startCapture(outDir) {
     await event(runningId, { type: 'system', subtype: 'task_notification', task_id: 'bg-build', tool_use_id: 'x4', status: 'completed', description: '결제 모듈 빌드', summary: 'BUILD SUCCESS' });
     await event(runningId, { type: 'system', subtype: 'background_tasks_changed', tasks: [{ task_id: 'bg-test', task_type: 'local_bash', description: '결제 테스트 전체 실행', tool_use_id: 'x1' }] });
     await event(runningId, text('빌드는 끝났고 오류 없이 통과했어요. 테스트는 아직 돌고 있어요.'));
+    // 할 일 목록(방 도구 plan): 진행 줄이 있는 마지막 답 블록에 놓여 진행 줄 위에 카드로 보인다
+    await event(runningId, tool('pl1', 'mcp__rooms__plan', { items: [
+      { content: '타임아웃 처리 위치 찾기', status: 'completed' },
+      { content: '재시도 코드 확인', status: 'completed' },
+      { content: '재시도 정책 초안 쓰기', status: 'in_progress' },
+      { content: '테스트 결과 정리', status: 'pending' },
+    ] }));
     await sleep(300);
 
     // 사이드바 배치: 고정 1개, 카테고리 2개(하나는 접힘), 분류 안 됨 1개

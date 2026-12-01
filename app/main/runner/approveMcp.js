@@ -77,6 +77,8 @@ const roomTools = {
   room_remove_repo: ['Remove a repository from the room.', { repoId }],
   room_open_folder: ['Open the room\'s working copy folder of a repository in Finder on the requesting user\'s Mac.', { repoId }],
   room_relink: ['Re-link the original folder of a repository to another path on the requesting user\'s Mac. Use it when the folder was moved or renamed.', { repoId, path: z.string() }],
+  plan: ['여러 단계 작업의 할 일 목록을 보여 준다. 시작할 때 만들고 단계가 바뀔 때마다 전체를 다시 보낸다',
+    { items: z.array(z.object({ content: z.string().min(1).max(200), status: z.enum(['pending', 'in_progress', 'completed']) })).min(1).max(20) }],
   room_reclone: ['Delete the working copy of a repository on the requesting user\'s Mac and clone it again. Use it when the copy is broken.', { repoId }],
 };
 for (const [name, [description, inputSchema]] of Object.entries(roomTools)) {

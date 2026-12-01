@@ -176,6 +176,8 @@ struct ChatRow: Identifiable, Equatable {
         case claudePart(ClaudePart)
         /// 이어진 도구·생각 줄 묶음. live 면 진행 중 표시
         case claudeSteps([ClaudePart], live: Bool)
+        /// 주 에이전트가 보낸 마지막 할 일 목록(mcp__rooms__plan). live 면 펼쳐 둔다
+        case claudePlan([PlanItem], live: Bool)
         case claudeProgress(ProgressLine)
         case claudeCard(CodeResult)
     }
@@ -185,7 +187,8 @@ struct ChatRow: Identifiable, Equatable {
     let gap: CGFloat
 
     /// Claude 답 덩어리를 줄로 편다(빈 묶음·숨긴 도구는 뺀다)
-    static func rows(_ item: ChatItem, gap: CGFloat) -> [ChatRow] {
+    /// plan: 이 답에 붙일 할 일 목록(요청 전체의 마지막 목록을 그 요청의 마지막 블록에만 넘긴다)
+    static func rows(_ item: ChatItem, gap: CGFloat, plan: [PlanItem]? = nil) -> [ChatRow] {
         guard case .claude(_, _, let model, let parts, let cards, let progress) = item else { return [ChatRow(id: item.id, kind: .item(item), gap: gap)] }
         var out: [ChatRow] = []
         if !parts.isEmpty || progress != nil {
@@ -199,6 +202,7 @@ struct ChatRow: Identifiable, Equatable {
                     out.append(ChatRow(id: "\(item.id):g\(shown[r.lowerBound].id)", kind: .claudeSteps(Array(shown[r]), live: progress != nil && i == chunks.count - 1), gap: 8))
                 }
             }
+            if let plan { out.append(ChatRow(id: "\(item.id):plan", kind: .claudePlan(plan, live: progress != nil), gap: 8)) }
             if let progress { out.append(ChatRow(id: "\(item.id):p", kind: .claudeProgress(progress), gap: 8)) }
         }
         for card in cards { out.append(ChatRow(id: "\(item.id):card:\(card.id)", kind: .claudeCard(card), gap: out.isEmpty ? gap : 8)) }
@@ -640,6 +644,15 @@ final class RoomModel {
             }
         }
         items = out
+        // 할 일 목록: 요청마다 주 에이전트가 보낸 마지막 plan 을 그 요청의 마지막 블록에 붙인다.
+        // 서브에이전트가 한 일은 .agent 안으로 옮겨져 있어, 블록 최상위 조각의 plan 호출이 곧 주 에이전트의 것이다
+        var plans: [Int: [PlanItem]] = [:]
+        var lastBlock: [Int: String] = [:]
+        for case .claude(let rid, _, _, let parts, _, _) as ChatItem in out {
+            let calls = parts.compactMap { p -> (name: String, input: JSON)? in if case .tool(_, _, let name, let input) = p { (name, input) } else { nil } }
+            if let p = PlanList.latest(calls) { plans[rid] = p }
+        }
+        for item in out { if case .claude(let rid, _, _, _, _, _) = item { lastBlock[rid] = item.id } }
         // 같은 사람이 이어 보낸 메시지는 간격 4, 그 밖은 12(맨 위는 0)
         rows = out.enumerated().flatMap { i, item -> [ChatRow] in
             let gap: CGFloat = switch item {
@@ -647,7 +660,9 @@ final class RoomModel {
             case .human(_, let c), .request(_, let c, _): c ? 4 : 12
             case .claude, .notice: 12
             }
-            return ChatRow.rows(item, gap: gap)
+            var plan: [PlanItem]?
+            if case .claude(let rid, _, _, _, _, _) = item, lastBlock[rid] == item.id { plan = plans[rid] }
+            return ChatRow.rows(item, gap: gap, plan: plan)
         }
         let bg = BackgroundTasks.visible(perRequest: bgPerRequest)
         if bg != background { background = bg }

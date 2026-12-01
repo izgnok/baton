@@ -127,7 +127,7 @@ test('MCP: 방 도구 7개가 보이고 호출이 onTool 에 그대로 닿는다
   try {
     const names = (await client.listTools()).tools.map((t) => t.name);
     for (const n of ROOM_TOOLS) assert.ok(names.includes(n), n);
-    assert.equal(ROOM_TOOLS.length, 7);
+    assert.equal(ROOM_TOOLS.length, 8);
     const input = { remoteUrl: 'git@x.com:a/b.git', baseBranch: 'main' };
     const ok = await client.callTool({ name: 'room_set_repo', arguments: input });
     assert.deepEqual(seen, [['room_set_repo', input]]);

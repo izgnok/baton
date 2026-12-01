@@ -11,6 +11,7 @@ import { assertBranch } from './runner/worktree.js';
 
 const run = promisify(execFile);
 const LOCAL_LIMIT = 50;
+const PLAN_STATUS = ['pending', 'in_progress', 'completed'];
 
 // 한글 받침 판정: [받침 있음, ㄹ 받침]. 한글이 아니면(영문·숫자 끝) 받침 없음으로 본다
 function finalOf(word) {
@@ -129,6 +130,17 @@ export function createRoomTools({
       setSource(repoId, info.localPath); // 하위 폴더를 줘도 레포 최상위를 원본으로 쓴다
       await syncRepo(repoId);
       return `${repo.name} 원본을 ${info.localPath}${euro(info.localPath)} 다시 이었어요`;
+    },
+
+    // 저장하지 않는다. 화면은 이벤트의 tool_use 입력을 읽는다
+    async plan({ items } = {}) {
+      if (!Array.isArray(items) || items.length < 1 || items.length > 20) throw new Error('할 일은 1~20개여야 해요');
+      for (const it of items) {
+        const c = typeof it?.content === 'string' ? it.content.trim() : '';
+        if (!c || c.length > 200) throw new Error('할 일 내용은 1~200자여야 해요');
+        if (!PLAN_STATUS.includes(it.status)) throw new Error('상태는 pending·in_progress·completed 중 하나예요');
+      }
+      return 'ok';
     },
 
     async room_reclone({ repoId }) {

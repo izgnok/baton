@@ -24,6 +24,7 @@ test('안내문: 레포 없음이어도 레포 정하기 규칙이 있다, 목�
   assert.ok(!none.includes('[이 PC 의 레포 목록'));
   assert.ok(none.includes('사람이 첨부한 파일: ./shared/inputs'));
   assert.ok(none.includes('[추가 - 이름] 메시지가 끼어들 수 있다'));
+  assert.ok(none.includes('세 단계 이상 작업은 mcp__rooms__plan 으로 할 일 목록을 만들고'));
 
   const sys = buildSystemPrompt({
     requesterName: 'A', memoryIndex: '(아직 없음)', repos: [],

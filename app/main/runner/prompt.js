@@ -51,6 +51,7 @@ export function buildSystemPrompt({ requesterName, memoryIndex, repos, readDirs 
     `이번 실행 PC 는 ${requesterName} 님의 PC 다(이 PC 기준).`,
     '방 공유 폴더는 ./shared 다. 실행이 끝나면 이 폴더가 다른 사람 PC 와 맞춰진다.',
     '방 메모리: ./shared/memory (목차 INDEX.md). 이 방에서 새로 알게 된 사실·결정은 여기에 md 로 남기고 INDEX.md 에 한 줄 추가한다.',
+    '세 단계 이상 작업은 mcp__rooms__plan 으로 할 일 목록을 만들고 단계마다 상태를 갱신한다(한 단계짜리·질문 답에는 쓰지 않는다).',
     '문서·HTML 같은 결과물: ./shared/outputs',
     '사람이 첨부한 파일: ./shared/inputs',
     '사용자에게 물을 게 있으면 선택 창 도구(AskUserQuestion) 대신 답글로 묻고 이번 답을 끝낸다. 선택지는 번호 목록으로 적는다.',

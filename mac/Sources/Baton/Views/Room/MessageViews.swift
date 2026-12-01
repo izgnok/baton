@@ -57,6 +57,7 @@ struct ChatItemView: View {
             }
         case .claudePart(let part): claudeLine { ClaudePartView(model: model, part: part) }
         case .claudeSteps(let parts, let live): claudeLine { StepGroupView(model: model, parts: parts, live: live) }
+        case .claudePlan(let items, let live): claudeLine { PlanCardView(items: items, live: live) }
         case .claudeProgress(let line): claudeLine { ProgressLineView(line: line) }
         case .claudeCard(let card):
             CodeCardView(model: model, card: card)
@@ -299,6 +300,55 @@ struct StepGroupView: View {
         for p in parts.reversed() { if case .tool(_, _, let name, let input) = p { return "\(ToolText.summary(name: name, input: input).label) 중" } }
         return "생각하는 중"
     }
+}
+
+/// 할 일 목록 카드. 진행 중인 답은 펼쳐 두고, 끝난 답은 "할 일 4/4 ›" 한 줄로 접는다
+struct PlanCardView: View {
+    let items: [PlanItem]
+    let live: Bool
+    /// nil 이면 진행 중일 때만 펼친다. 누르면 그 뒤로는 사용자가 고른 대로
+    @Local private var open: Bool?
+
+    var body: some View {
+        let isOpen = open ?? live
+        VStack(alignment: .leading, spacing: 6) {
+            Button { open = !isOpen } label: {
+                HStack(spacing: 4) {
+                    Text(isOpen ? PlanList.progress(items) : PlanList.collapsedTitle(items))
+                    Image(systemName: isOpen ? "chevron.down" : "chevron.right").font(.system(size: 9, weight: .semibold))
+                    if isOpen { Spacer(minLength: 0) }
+                }
+                .typo(.caption).foregroundStyle(Theme.sub)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            if isOpen {
+                ForEach(Array(items.enumerated()), id: \.offset) { _, item in
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Image(systemName: Self.icon(item.status)).font(.system(size: 11)).foregroundStyle(Theme.sub)
+                        Text(item.content).typo(.ui).foregroundStyle(item.status == .inProgress ? Theme.text : Theme.sub)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            }
+        }
+        .frame(maxWidth: isOpen ? .infinity : nil, alignment: .leading)
+        .padding(.horizontal, isOpen ? 10 : 0).padding(.vertical, isOpen ? 8 : 0)
+        .modifier(OptionalBox(on: isOpen))
+    }
+
+    private static func icon(_ s: PlanItem.Status) -> String {
+        switch s {
+        case .completed: "checkmark.circle"
+        case .inProgress: "ellipsis.circle"
+        case .pending: "circle.dashed"
+        }
+    }
+}
+
+private struct OptionalBox: ViewModifier {
+    let on: Bool
+    func body(content: Content) -> some View { if on { content.boxed() } else { content } }
 }
 
 /// 움직이는 점 세 개(작업 중 표시)

@@ -15,8 +15,8 @@ public enum ToolText {
         "mcp__rooms__room_reclone": "사본 다시 받기", "mcp__rooms__git_read": "git 읽기",
     ]
 
-    /// 승인 요청용 도구라 채팅·진행 줄에 보여 주지 않는다
-    public static func isHidden(_ name: String?) -> Bool { name == "mcp__rooms__approve" }
+    /// 승인 요청용 도구와 할 일 목록 도구(목록 카드로 그린다)는 채팅·진행 줄에 보여 주지 않는다
+    public static func isHidden(_ name: String?) -> Bool { name == "mcp__rooms__approve" || name == PlanList.toolName }
 
     /// 도구 이름 → 화면 이름. 표에 없으면 원래 이름, `mcp__<서버>__<도구>` 는 "<서버> · <도구>"
     public static func label(_ name: String?) -> String {
