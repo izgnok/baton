@@ -1,6 +1,7 @@
 import './stdoutGuard.js';
 import { fixPath } from './env.js';
-import { createService, smoke } from './service.js';
+import { createService } from './service.js';
+import { smoke } from './smoke.js';
 import { createStdioServer } from './stdio.js';
 import { startCapture } from './capture.js';
 import { batonHome } from './localConfig.js';

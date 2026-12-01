@@ -90,13 +90,9 @@ export async function runTurn({
     return !!mark && !!now && mark.version === runStart.transcriptVersion && mark.sessionId === runStart.sessionId
       && now.size === mark.size && now.mtimeMs === mark.mtimeMs;
   };
-  try {
-    // 서버는 차례를 넘긴 순간부터 30초를 잰다. 점검·받기가 길어도 끊기지 않게 맨 먼저 시작
-    const beat = () => send(MSG.RUN_HEARTBEAT, { requestId })
-      .then((r) => { if (r?.running === false) { superseded = true; abort.abort(); } })
-      .catch(() => {});
-    beat();
-    timer = setInterval(beat, heartbeatMs);
+
+  // 준비: 원본 점검(없으면 받기), 레포 사본 맞추기·공유 파일·대화 원본 받기, 프롬프트 만들기
+  async function prepare() {
     await beforeSync?.();
     alive();
 
@@ -153,7 +149,11 @@ export async function runTurn({
     });
     const readPaths = [...new Set([...repoIndex.map((r) => r.path), ...readable])];
     const readRepos = [...new Set([...readPaths, ...trees.map((t) => t.wt), ...trees.map((t) => t.source)])].filter(isGitDir);
+    return { trees, synced, roomDir, snapshot, prompt, systemPrompt, readable, readPaths, readRepos };
+  }
 
+  // 실행: 승인 다리를 띄우고 claude 를 돌린다. 다리는 finally 가 닫는다
+  async function execute({ trees, roomDir, prompt, systemPrompt, readable, readPaths, readRepos }) {
     bridge = await startApprovalBridge({
       readRepos,
       onTool,
@@ -197,8 +197,12 @@ export async function runTurn({
       },
     });
     alive();
+    return result;
+  }
 
-    // 성공했을 때만 알린다. 레포마다 바뀐 것만 올리고, 작업 브랜치가 원격에 생겼으면(push) 기준으로 승격한다
+  // 마무리(성공했을 때만): 레포 변경 올리기·승격, 대화 원본·큰 결과 파일 올리기, RUN_FINISH, 이 맥 기준 기록
+  async function finish({ trees, synced, roomDir, snapshot }, result) {
+    // 레포마다 바뀐 것만 올리고, 작업 브랜치가 원격에 생겼으면(push) 기준으로 승격한다
     const codeStates = [];
     const promotedRepoIds = [];
     const tooBig = [];
@@ -258,6 +262,18 @@ export async function runTurn({
     const base = new Map(snapshot);
     for (const c of collected) if (c.contentBase64 === null) base.delete(c.path); else base.set(c.path, sha.get(c.path));
     await Promise.resolve().then(() => onSharedSynced?.(base)).catch(() => {}); // 기록 실패는 다음 sync 가 다시 올릴 뿐
+  }
+
+  try {
+    // 서버는 차례를 넘긴 순간부터 30초를 잰다. 점검·받기가 길어도 끊기지 않게 맨 먼저 시작
+    const beat = () => send(MSG.RUN_HEARTBEAT, { requestId })
+      .then((r) => { if (r?.running === false) { superseded = true; abort.abort(); } })
+      .catch(() => {});
+    beat();
+    timer = setInterval(beat, heartbeatMs);
+    const prepared = await prepare();
+    const result = await execute(prepared);
+    await finish(prepared, result);
     return { ok: true };
   } catch (e) {
     if (superseded) return { ok: false, error: 'SUPERSEDED' }; // 서버가 이미 실패 처리했다
