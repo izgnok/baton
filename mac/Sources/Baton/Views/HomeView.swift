@@ -91,7 +91,8 @@ struct HomeView: View {
                 .frame(maxWidth: .infinity)
             }
         }
-        .task(id: app.roomsVersion) { await load() }
+        .task(id: app.roomsStamp) { load() }
+        .task { if app.roomList == nil { app.reloadRooms() } }
         .task { await app.refreshClaude() }
     }
 
@@ -174,7 +175,7 @@ struct HomeView: View {
                 onSubmit: { v in
                     let room = try await app.call("joinRoom", .object(["inviteCode": .string(v["code"] ?? "")]), toast: false)
                     app.toast("방에 참가했어요")
-                    app.roomsVersion += 1
+                    app.reloadRooms()
                     if let id = room["id"]?.int { app.openRoom(id) }
                 })
         }
@@ -194,13 +195,12 @@ struct HomeView: View {
             } else {
                 app.toast(AppModel.message(error))
             }
-            await load()
+            app.reloadRooms()
         }
     }
 
-    private func load() async {
-        if let j = try? await app.call("listRooms") {
-            publicRooms = (j["publicRooms"]?.array ?? []).compactMap(PublicRoomItem.init)
-        }
+    /// AppModel 이 읽어 둔 방 목록에서 공개 방을 옮긴다
+    private func load() {
+        if let j = app.roomList { publicRooms = (j["publicRooms"]?.array ?? []).compactMap(PublicRoomItem.init) }
     }
 }

@@ -66,19 +66,29 @@ struct BackgroundPanel: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityValue(open ? "펼침" : "접힘")
-                if t.running, model.canStop(t) {
-                    if model.stopping.contains(t.id) {
-                        ProgressView().controlSize(.mini).frame(width: 16, height: 16)
-                    } else {
-                        Button { model.stopTask(t) } label: {
-                            Image(systemName: "stop.fill").font(.system(size: 9)).foregroundStyle(Theme.dangerText)
-                                .frame(width: 20, height: 20).contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain).help("중단").accessibilityLabel("\(t.title) 중단")
-                    }
-                }
+                if t.running { StopControl(model: model, task: t) }
             }
             if open { TaskDetailView(model: model, task: t) }
+        }
+    }
+}
+
+/// [중단] 칸. 요청자를 찾느라 messages 를 읽으므로 따로 둔다 → 답 이벤트마다 칸 전체가 아니라 이 칸만 다시 계산된다
+private struct StopControl: View {
+    let model: RoomModel
+    let task: BackgroundTask
+
+    var body: some View {
+        if model.canStop(task) {
+            if model.stopping.contains(task.id) {
+                ProgressView().controlSize(.mini).frame(width: 16, height: 16)
+            } else {
+                Button { model.stopTask(task) } label: {
+                    Image(systemName: "stop.fill").font(.system(size: 9)).foregroundStyle(Theme.dangerText)
+                        .frame(width: 20, height: 20).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain).help("중단").accessibilityLabel("\(task.title) 중단")
+            }
         }
     }
 }

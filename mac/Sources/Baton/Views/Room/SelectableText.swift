@@ -15,26 +15,20 @@ extension EnvironmentValues {
 }
 
 extension MarkdownStyle {
-    /// `apply` 와 같은 규칙을 AppKit 속성으로(고를 수 있는 문단용 NSTextView)
+    /// `apply` 와 같은 규칙(Inline)을 AppKit 속성으로(고를 수 있는 문단용 NSTextView). 링크 색은 NSTextView 의 linkTextAttributes 가 칠한다
     static func ns(_ source: AttributedString, size: CGFloat, weight: Fonts.Weight, color: Color, sizeOverride: CGFloat? = nil, lineSpacing: CGFloat) -> NSAttributedString {
         let base = sizeOverride ?? size
         let para = NSMutableParagraphStyle()
         para.lineSpacing = lineSpacing
         let out = NSMutableAttributedString()
         for run in source.runs {
-            let intent = run.inlinePresentationIntent ?? []
-            var font: NSFont
+            let look = Inline(run.inlinePresentationIntent, weight: weight)
+            var font: NSFont = look.code ? .monospacedSystemFont(ofSize: base - 1, weight: .regular) : nsFont(base, look.weight)
             var attrs: [NSAttributedString.Key: Any] = [.paragraphStyle: para, .foregroundColor: NSColor(color)]
-            if intent.contains(.code) {
-                font = .monospacedSystemFont(ofSize: base - 1, weight: .regular)
-                attrs[.backgroundColor] = NSColor(Theme.card)
-            } else {
-                let strong = intent.contains(.stronglyEmphasized)
-                font = nsFont(base, strong && weight == .regular ? .bold : weight)
-            }
-            if intent.contains(.emphasized) { font = NSFontManager.shared.convert(font, toHaveTrait: .italicFontMask) }
+            if look.code { attrs[.backgroundColor] = NSColor(Theme.card) }
+            if look.italic { font = NSFontManager.shared.convert(font, toHaveTrait: .italicFontMask) }
             attrs[.font] = font
-            if intent.contains(.strikethrough) { attrs[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }
+            if look.strike { attrs[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }
             if let link = run.link { attrs[.link] = link }
             out.append(NSAttributedString(string: String(source[run.range].characters), attributes: attrs))
         }
@@ -176,7 +170,8 @@ struct SelectableText: NSViewRepresentable {
     }
 
     func updateNSView(_ tv: PickTextView, context: Context) {
-        if !(tv.textStorage?.isEqual(to: text) ?? false) { tv.setText(text) }
+        // 방 모델이 기억해 둔 같은 글(같은 객체)이면 비교하지 않는다
+        if tv.source !== text, !(tv.textStorage?.isEqual(to: text) ?? false) { tv.setText(text) }
         update(tv)
     }
 
@@ -188,17 +183,24 @@ struct SelectableText: NSViewRepresentable {
 
     static func dismantleNSView(_ tv: PickTextView, coordinator: ()) { tv.attach(selection: nil, key: nil) }
 
-    /// 그려 둔 배치는 건드리지 않고 글만으로 잰다. SwiftUI 는 한 뷰에 여러 폭으로 묻기 때문에 폭별로 기억한다(글이 바뀌면 비움)
+    /// 그려 둔 배치는 건드리지 않고 글만으로 잰다. SwiftUI 는 한 뷰에 여러 폭으로 묻기 때문에 폭별로 기억한다(글이 바뀌면 비움).
+    /// 채팅 조각은 방의 고르기 관리자에도 기억해, 스크롤로 뷰가 다시 만들어져도 다시 재지 않는다
     func sizeThatFits(_ proposal: ProposedViewSize, nsView tv: PickTextView, context: Context) -> CGSize? {
         guard let text = tv.textStorage else { return nil }
         let proposed = proposal.width ?? 400
         let width = wraps ? max(1, proposed.isFinite ? proposed : 400) : .greatestFiniteMagnitude
         let key = wraps ? Int(width * 2) : -1
         if let s = tv.sizeCache[key] { return s }
+        let shared = tv.key.flatMap { k in tv.selection.map { (k, $0) } }
+        if let (k, sel) = shared, let s = sel.size(k, length: text.length, hash: tv.textHash, width: key) {
+            tv.sizeCache[key] = s
+            return s
+        }
         let r = text.boundingRect(with: NSSize(width: width, height: .greatestFiniteMagnitude), options: [.usesLineFragmentOrigin, .usesFontLeading])
         let w = wraps && !hug ? width : min(width, ceil(r.width) + 1)
         let size = CGSize(width: w, height: max(1, ceil(r.height)))
         tv.sizeCache[key] = size
+        if let (k, sel) = shared { sel.setSize(size, k, length: text.length, hash: tv.textHash, width: key) }
         return size
     }
 }
@@ -211,9 +213,15 @@ final class PickTextView: NSTextView {
     private(set) var key: SelKey?
     /// 폭(×2) → 잰 크기. 줄바꿈 없는 조각은 -1
     var sizeCache: [Int: CGSize] = [:]
+    /// 마지막으로 넣은 글(같은 객체면 다시 비교하지 않는다)
+    private(set) weak var source: NSAttributedString?
+    /// 글 해시(방 단위 크기 기억이 같은 글인지 본다)
+    private(set) var textHash = 0
 
     func setText(_ text: NSAttributedString) {
         textStorage?.setAttributedString(text)
+        source = text
+        textHash = text.string.hashValue
         sizeCache = [:]
     }
 

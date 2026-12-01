@@ -33,6 +33,8 @@ final class SideChatModel {
     @ObservationIgnored private unowned let app: AppModel
     @ObservationIgnored private var eventSeq = 0
     @ObservationIgnored private var discarded = false
+    /// 끝난 턴의 답 조각(턴 id → 묶은 결과). 질문을 칠 때·다른 턴 이벤트가 올 때마다 다시 묶지 않게 기억한다
+    @ObservationIgnored private var partsCache: [Int: [ClaudePart]] = [:]
 
     init(roomId: Int, quote: String, app: AppModel) {
         self.roomId = roomId
@@ -43,6 +45,15 @@ final class SideChatModel {
     var running: Bool { turns.last?.status == .running }
 
     func focus() { focusSerial += 1 }
+
+    /// 턴의 답 조각. 끝난 턴(더 이벤트가 오지 않는다)은 한 번만 묶는다
+    func parts(_ t: SideTurn) -> [ClaudePart] {
+        if t.status == .running { return RoomModel.sideParts(t.events, running: true) }
+        if let c = partsCache[t.id] { return c }
+        let p = RoomModel.sideParts(t.events, running: false)
+        partsCache[t.id] = p
+        return p
+    }
 
     /// 질문을 보낸다. 고른 글은 매번 같이 보내고, 코어가 방에서 새로 갈라질 때만 프롬프트에 붙인다
     func send() {
@@ -92,6 +103,7 @@ final class SideChatModel {
         a.status = .done
         var b = SideTurn(id: 1, question: "그럼 30초는 어디서 정해?", startedAt: now - 12000)
         b.events = [ev(.object(["type": .string("tool_use"), "id": .string("t1"), "name": .string("Grep"), "input": .object(["pattern": .string("30_000|30000")])]))].compactMap { $0 }
+        partsCache = [:]
         turns = [a, b]
     }
 

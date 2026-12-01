@@ -11,6 +11,8 @@ final class ChatSelection {
     var dragging = false
     private var views: [SelKey: WeakView] = [:]
     private var texts: [SelKey: String] = [:]
+    /// 조각별로 잰 글 크기(폭×2 → 크기). 스크롤로 조각 뷰가 다시 만들어져도 다시 재지 않는다
+    private var sizes: [SelKey: (length: Int, hash: Int, byWidth: [Int: CGSize])] = [:]
     private var clickMonitor: Any?
 
     private struct WeakView { weak var view: PickTextView? }
@@ -32,6 +34,27 @@ final class ChatSelection {
         guard let k = v.key, views[k]?.view === v else { return }
         texts[k] = v.plainText
         views[k] = nil
+    }
+
+    /// 줄이 목록에서 사라진(다시 묶으며 id 가 바뀐) 조각의 글·크기를 버린다
+    func prune() {
+        guard let room else { return }
+        let index = room.rowIndex
+        if texts.keys.contains(where: { index[$0.row] == nil }) { texts = texts.filter { index[$0.key.row] != nil } }
+        if sizes.keys.contains(where: { index[$0.row] == nil }) { sizes = sizes.filter { index[$0.key.row] != nil } }
+    }
+
+    // MARK: 크기
+
+    /// 이 조각을 이 폭으로 잰 크기(글이 같을 때만: 길이 + 글 해시)
+    func size(_ key: SelKey, length: Int, hash: Int, width: Int) -> CGSize? {
+        guard let e = sizes[key], e.length == length, e.hash == hash else { return nil }
+        return e.byWidth[width]
+    }
+
+    func setSize(_ size: CGSize, _ key: SelKey, length: Int, hash: Int, width: Int) {
+        if let e = sizes[key], e.length == length, e.hash == hash { sizes[key]?.byWidth[width] = size }
+        else { sizes[key] = (length, hash, [width: size]) }
     }
 
     // MARK: 범위

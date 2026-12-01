@@ -77,9 +77,12 @@ final class AppModel {
     /// 코어를 띄우지 못했거나 계속 죽을 때 띠에 보일 문구
     var coreMessage: String?
     var loginNotice: String?
-    var toastText: String?
-    /// 방 목록을 다시 읽어야 할 때 올라간다(room.state·room.delete 알림)
-    var roomsVersion = 0
+    let toasts = ToastModel()
+    /// 방 목록(listRooms 응답). 사이드바와 홈이 이것을 보여 준다. 읽을 때마다 `roomsStamp` 가 올라간다
+    private(set) var roomList: JSON?
+    private(set) var roomsStamp = 0
+    /// 마지막 방 목록 읽기가 실패했다(빈 목록과 구분)
+    private(set) var roomListFailed = false
     /// 사이드바 열림. 이 맥에 기억한다(캡처 중에는 저장하지 않고 늘 열어 둔다)
     var sidebarOpen: Bool = AppModel.savedSidebarOpen {
         didSet { if !AppModel.capturing { UserDefaults.standard.set(sidebarOpen, forKey: "sidebarOpen") } }
@@ -112,11 +115,12 @@ final class AppModel {
     @ObservationIgnored private var restart = RestartPolicy()
     @ObservationIgnored private var started = false
     @ObservationIgnored private var stopping = false
-    @ObservationIgnored private var toastSeq = 0
     @ObservationIgnored private var nodePath: String?
     @ObservationIgnored private var loginPath: String?
     @ObservationIgnored private var capture: CaptureDriver?
     @ObservationIgnored private var hostAutoStarted = false
+    @ObservationIgnored private var roomsReload: Task<Void, Never>?
+    @ObservationIgnored private var roomsReadSeq = 0
     @ObservationIgnored private var signalSources: [DispatchSourceSignal] = []
     @ObservationIgnored let approvalPresenter = ApprovalPresenter()
     /// 지금 열린 방 화면(캡처가 화면 조작을 넘긴다)
@@ -314,7 +318,7 @@ final class AppModel {
         }
         // 캡처 모드는 장면이 화면을 정한다
         guard capture == nil else { return }
-        if cfg["loggedIn"]?.bool == true { screen = .rooms }
+        if cfg["loggedIn"]?.bool == true { screen = .rooms; reloadRooms() }
         else { screen = .login(serverUrl: cfg["serverUrl"]?.string ?? "http://localhost:4310") }
     }
 
@@ -340,17 +344,7 @@ final class AppModel {
         }
     }
 
-    func toast(_ text: String) {
-        toastSeq += 1
-        let id = toastSeq
-        toastText = text
-        // 긴 글은 오래 둔다(점검표 UB4)
-        let secs: Double = text.count > 40 ? 6 : 2.5
-        Task {
-            try? await Task.sleep(for: .seconds(secs))
-            if id == toastSeq { toastText = nil }
-        }
-    }
+    func toast(_ text: String) { toasts.show(text) }
 
     // MARK: 알림
 
@@ -368,11 +362,12 @@ final class AppModel {
             }
             if let roomId { trackApproval(type: type, roomId: roomId, p) }
             if type == "room.state" {
-                if let id = p["state"]?["room"]?["id"]?.int, let name = p["state"]?["room"]?["name"]?.string { roomNames[id] = name }
-                roomsVersion += 1
+                // 이름은 바로 맞추고, 목록(마지막 활동 순서)은 묶어서 한 번 다시 읽는다
+                if let id = p["state"]?["room"]?["id"]?.int, let name = p["state"]?["room"]?["name"]?.string, roomNames[id] != name { roomNames[id] = name }
+                reloadRooms()
             } else if type == "room.delete" || type == "rooms.changed" || type == "places.changed" {
                 if type == "room.delete", let roomId, currentRoom?.roomId != roomId { forgetRoom(roomId) }
-                roomsVersion += 1
+                reloadRooms()
             } else if type == "local.worktreesKept" {
                 let kept = (p["kept"]?.array ?? []).map { PanelText.Kept(name: $0["name"]?.string ?? "", reason: $0["reason"]?.string ?? "") }
                 toast(PanelText.keptWorktreesNote(kept))
@@ -391,7 +386,7 @@ final class AppModel {
                 approvals.append(r)
                 approvalPresenter.sync(self)
             }
-            if let rid = r.roomId, roomNames[rid] == nil { Task { await loadRoomNames() } }
+            if let rid = r.roomId, roomNames[rid] == nil { reloadRooms() }
         case "approval:close":
             let rid = p["requestId"]?.int
             approvals.removeAll { $0.requestId == rid }
@@ -433,11 +428,12 @@ final class AppModel {
             guard let rid = p["requestId"]?.int else { return }
             if p["state"]?.string == "pending" {
                 roomApprovals[roomId, default: [:]][rid] = ApprovalWait(userName: p["userName"]?.string ?? "", toolName: p["toolName"]?.string ?? "")
-            } else {
+            } else if roomApprovals[roomId]?[rid] != nil { // 없는 항목을 지워도 사전 첨자 쓰기는 화면에 알린다
                 roomApprovals[roomId]?[rid] = nil
             }
         case "message.new", "message.update":
-            if let m = p["message"], m["kind"]?.string == "claude_request", m["status"]?.string != "running", let id = m["id"]?.int {
+            if let m = p["message"], m["kind"]?.string == "claude_request", m["status"]?.string != "running", let id = m["id"]?.int,
+               roomApprovals[roomId]?[id] != nil {
                 roomApprovals[roomId]?[id] = nil
             }
         default:
@@ -459,21 +455,20 @@ final class AppModel {
         user = try await call(signup ? "signup" : "login", .object(args), toast: false)
         loginNotice = nil
         screen = .rooms
+        reloadRooms()
     }
 
-    func logout() async {
-        _ = try? await call("logout")
-        user = nil
-        claude = nil
-        let cfg = try? await call("getConfig", toast: false)
-        screen = .login(serverUrl: cfg?["serverUrl"]?.string ?? "http://localhost:4310")
-    }
+    func logout() async { await signOut(notice: nil) }
 
-    private func forceLogout(notice: String) async {
-        _ = try? await call("logout", toast: false)
+    /// notice 가 있으면 서버가 끊은 것(로그인 화면에 안내하고 실패 토스트는 띄우지 않는다)
+    private func forceLogout(notice: String) async { await signOut(notice: notice) }
+
+    private func signOut(notice: String?) async {
+        _ = try? await call("logout", toast: notice == nil)
         user = nil
         claude = nil
         loginNotice = notice
+        clearRooms()
         let cfg = try? await call("getConfig", toast: false)
         screen = .login(serverUrl: cfg?["serverUrl"]?.string ?? "http://localhost:4310")
     }
@@ -533,11 +528,46 @@ final class AppModel {
         Task { _ = try? await call("answerApproval", .object(["id": .string(r.id), "decision": .string(allow ? "allow" : "deny")]), toast: false) }
     }
 
-    /// 방 이름을 아직 모를 때(승인 시트 부제) 방 목록에서 채운다
-    private func loadRoomNames() async {
-        guard let j = try? await call("listRooms", toast: false) else { return }
-        for r in j["rooms"]?.array ?? [] {
-            if let id = r["id"]?.int, let name = r["name"]?.string { roomNames[id] = name }
+    // MARK: 방 목록
+
+    /// 방 목록을 다시 읽는다. 100ms 안에 여러 번 불려도(알림·화면 동작이 겹친다) 한 번만 읽는다
+    func reloadRooms() {
+        roomsReload?.cancel()
+        roomsReload = Task {
+            try? await Task.sleep(for: .milliseconds(100))
+            guard !Task.isCancelled else { return }
+            await readRooms()
         }
+    }
+
+    private func readRooms() async {
+        roomsReadSeq += 1
+        let seq = roomsReadSeq
+        let j = try? await call("listRooms")
+        guard seq == roomsReadSeq else { return } // 더 나중에 시작한 읽기가 있으면 이 응답(옛 목록)은 버린다
+        if let j {
+            roomList = j
+            roomListFailed = false
+            // 승인 시트 부제가 쓰는 이름. 통째로 한 번 대입한다
+            var names = roomNames
+            for r in j["rooms"]?.array ?? [] {
+                if let id = r["id"]?.int, let name = r["name"]?.string { names[id] = name }
+            }
+            roomNames = names
+        } else {
+            roomListFailed = true
+        }
+        roomsStamp += 1
+        roomsLoaded = true
+    }
+
+    /// 로그아웃하면 이전 사용자의 방 목록을 비운다(진행 중인 읽기 응답도 버린다)
+    private func clearRooms() {
+        roomsReload?.cancel()
+        roomsReadSeq += 1
+        roomList = nil
+        roomListFailed = false
+        roomNames = [:]
+        roomsLoaded = false
     }
 }

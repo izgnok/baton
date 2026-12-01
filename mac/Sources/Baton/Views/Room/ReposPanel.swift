@@ -52,7 +52,29 @@ final class ReposModel {
 
     var items: [RepoItem] { (room.state?["repos"]?.array ?? []).compactMap(RepoItem.init) }
 
+    @ObservationIgnored private var running: Task<Void, Never>?
+    @ObservationIgnored private var rerun = false
+
+    /// 방 상태 알림이 연달아 와도 점검(레포마다 git 3번)을 겹쳐 돌리지 않는다: 도는 중에 불리면 그 점검이 끝난 뒤 한 번만 더 한다.
+    /// 부르는 쪽은 어느 쪽이든 최신 점검이 끝나야 돌아온다(작업 폴더·clone 상태는 레포 목록이 같아도 바뀐다)
     func refresh() async {
+        if let t = running {
+            rerun = true
+            return await t.value
+        }
+        let t = Task {
+            repeat {
+                rerun = false
+                await load()
+                if rerun { try? await Task.sleep(for: .milliseconds(300)) } // 알림 묶음이 지나가길 잠깐 기다린다
+            } while rerun
+            running = nil
+        }
+        running = t
+        await t.value
+    }
+
+    private func load() async {
         do {
             var out: [Int: RepoCheck] = [:]
             for r in try await room.req("checkRepos")["results"]?.array ?? [] { if let id = r["repoId"]?.int { out[id] = RepoCheck(r) } }

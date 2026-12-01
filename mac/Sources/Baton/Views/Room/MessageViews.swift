@@ -236,7 +236,7 @@ struct ClaudePartView: View {
 
     var body: some View {
         switch part {
-        case .text(_, let blocks): MarkdownView(blocks: blocks)
+        case .text(let key, let blocks): MarkdownView(blocks: blocks, cacheKey: key)
         case .tool(let key, let useId, let name, let input):
             if name == QuestionForm.toolName { QuestionCardView(model: model, useId: useId, input: input) }
             else if !ToolText.isHidden(name) { ToolLineView(model: model, key: key, name: name, input: input) }
@@ -264,7 +264,8 @@ struct DisclosureChevron: View {
     }
 }
 
-/// 묶음·서브에이전트 안 조각 목록. 실행 중에는 마지막 3개만 그리고 앞쪽은 "이전 n개 보기"로 접는다(뷰 수백 개가 한 줄에 몰리지 않게)
+/// 묶음·서브에이전트 안 조각 목록(뷰 수백 개가 한 줄에 몰리지 않게). 실행 중에는 마지막 3개만 그리고 앞쪽은 "이전 n개 보기"로,
+/// 끝난 것은 앞 20개만 그리고 나머지는 "n개 더 보기"로 접는다
 struct PartListView: View {
     let model: RoomModel
     let parts: [ClaudePart]
@@ -273,16 +274,22 @@ struct PartListView: View {
     @Local private var showAll = false
 
     private static let liveTail = 3
+    private static let doneHead = 20
 
     var body: some View {
         let visible = parts.filter { if case .tool(_, _, let name, _) = $0 { !ToolText.isHidden(name) } else { true } }
         let cut = live && !showAll && visible.count > Self.liveTail ? visible.count - Self.liveTail : 0
+        let rest = !live && !showAll && visible.count > Self.doneHead ? visible.count - Self.doneHead : 0
         VStack(alignment: .leading, spacing: 8) {
             if cut > 0 {
                 Button("이전 \(cut)개 보기") { showAll = true }.buttonStyle(.text)
             }
-            ForEach(Array(visible.enumerated().dropFirst(cut)), id: \.element.id) { i, part in
+            // 고르기 key 는 전체 목록에서의 순번(접어도 같은 조각은 같은 key)
+            ForEach(Array(visible.enumerated().dropFirst(cut).dropLast(rest)), id: \.element.id) { i, part in
                 ClaudePartView(model: model, part: part).environment(\.selKey, selKey?.appending(i))
+            }
+            if rest > 0 {
+                Button("\(rest)개 더 보기") { showAll = true }.buttonStyle(.text)
             }
         }
     }
@@ -419,7 +426,7 @@ struct ThinkingLineView: View {
                 Text(title).padding(.horizontal, 12)
             } else {
                 Button {
-                    if open { model.openTools.remove(key) } else { model.openTools.insert(key) }
+                    model.openTools.toggle(key)
                 } label: {
                     HStack(spacing: 6) {
                         DisclosureChevron(open: open).frame(width: 10)
@@ -454,7 +461,7 @@ struct AgentCardView: View {
         let head = title.isEmpty ? "서브에이전트" : "서브에이전트 · \(title)"
         VStack(alignment: .leading, spacing: 8) {
             Button {
-                if model.toggledAgents.contains(key) { model.toggledAgents.remove(key) } else { model.toggledAgents.insert(key) }
+                model.toggledAgents.toggle(key)
             } label: {
                 HStack(spacing: 6) {
                     DisclosureChevron(open: open).frame(width: 10)
@@ -492,7 +499,7 @@ struct ToolLineView: View {
         let open = model.openTools.contains(key)
         VStack(alignment: .leading, spacing: 0) {
             Button {
-                if open { model.openTools.remove(key) } else { model.openTools.insert(key) }
+                model.openTools.toggle(key)
             } label: {
                 HStack(spacing: 6) {
                     DisclosureChevron(open: open).frame(width: 10)
@@ -525,14 +532,8 @@ struct ToolLineView: View {
                     .textSelection(.enabled)
                     .padding(.horizontal, 12).padding(.bottom, 12)
             } else if open {
-                ScrollView {
-                    Text(Self.pretty(input))
-                        .font(.system(size: 12, design: .monospaced)).foregroundStyle(Theme.sub)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .textSelection(.enabled)
-                        .padding(.horizontal, 12).padding(.bottom, 12)
-                }
-                .frame(maxHeight: 240)
+                ScrollView { PrettyInputText(input: input) }
+                    .frame(maxHeight: 240)
             }
         }
         .boxed()
@@ -543,10 +544,23 @@ struct ToolLineView: View {
         NSPasteboard.general.setString(s, forType: .string)
     }
 
-    private static func pretty(_ j: JSON) -> String {
+    static func pretty(_ j: JSON) -> String {
         let enc = JSONEncoder()
         enc.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
         return (try? enc.encode(j)).flatMap { String(data: $0, encoding: .utf8) } ?? ""
+    }
+}
+
+/// 펼친 도구 줄의 입력 전체(JSON). 줄 머리가 다시 그려져도 입력이 같으면 다시 찍지 않게 따로 둔다
+private struct PrettyInputText: View, Equatable {
+    let input: JSON
+
+    var body: some View {
+        Text(ToolLineView.pretty(input))
+            .font(.system(size: 12, design: .monospaced)).foregroundStyle(Theme.sub)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .textSelection(.enabled)
+            .padding(.horizontal, 12).padding(.bottom, 12)
     }
 }
 
@@ -571,7 +585,7 @@ struct CodeCardView: View {
             }
             if !card.diff.isEmpty {
                 Button(open ? "diff 접기" : "diff 보기") {
-                    if open { model.openDiffs.remove(card.id) } else { model.openDiffs.insert(card.id) }
+                    model.openDiffs.toggle(card.id)
                 }
                 .buttonStyle(TextButtonStyle(color: Theme.accentText))
                 .padding(.leading, -6)

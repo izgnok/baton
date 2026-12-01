@@ -88,6 +88,9 @@ final class ComposerModel {
     /// 진행 중인 공유 목록 요청. 글자마다 겹쳐 나가지 않게 하나를 같이 기다린다
     @ObservationIgnored private var sharedTask: Task<[String]?, Never>?
     @ObservationIgnored private var repoTask: Task<Void, Never>?
+    /// 마지막으로 찾은 레포 파일 검색어와 결과. 캐럿만 옮겨 같은 검색어로 다시 불릴 때 코어를 다시 부르지 않는다(@ 입력이 끝나면 비운다)
+    @ObservationIgnored private var repoQuery: String?
+    @ObservationIgnored private var repoFiles: [Complete.Suggestion] = []
     /// 보내기를 취소하면 올라간다. 돌아온 Task 는 자기 번호가 아니면 아무것도 하지 않는다
     @ObservationIgnored private var sendGen = 0
     /// 입력칸이 한글 조합 중이면 확정하고 입력기 상태를 비운다(입력칸이 채운다)
@@ -212,6 +215,7 @@ final class ComposerModel {
         trigger = nil
         seq += 1
         repoTask?.cancel()
+        repoQuery = nil
     }
 
     private func update() {
@@ -223,6 +227,7 @@ final class ComposerModel {
         repoTask?.cancel()
         switch t.kind {
         case .slash:
+            repoQuery = nil
             Task {
                 let skills = await loadSkills()
                 guard mine == seq else { return }
@@ -230,7 +235,8 @@ final class ComposerModel {
             }
         case .mention:
             // 멤버는 바로, 공유 파일은 목록이 도착하면 합치고, 레포 파일은 입력을 멈춘 뒤 찾아 합친다
-            mention = (Complete.memberSuggestions(names: room?.memberNames ?? [], query: t.query), [], [])
+            let sameRepoQuery = t.query == repoQuery
+            mention = (Complete.memberSuggestions(names: room?.memberNames ?? [], query: t.query), [], sameRepoQuery ? repoFiles : [])
             showMention()
             Task {
                 let shared = Complete.sharedSuggestions(paths: await loadShared(), query: t.query)
@@ -238,12 +244,14 @@ final class ComposerModel {
                 mention.shared = shared
                 showMention()
             }
-            guard !t.query.isEmpty else { return }
+            guard !t.query.isEmpty, !sameRepoQuery else { return }
             repoTask = Task {
                 try? await Task.sleep(for: .milliseconds(200))
                 guard !Task.isCancelled, mine == seq else { return }
                 let files = await searchRepoFiles(t.query)
                 guard !Task.isCancelled, mine == seq else { return }
+                repoQuery = t.query
+                repoFiles = files
                 mention.repo = files
                 showMention()
             }

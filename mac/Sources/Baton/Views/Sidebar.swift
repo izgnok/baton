@@ -24,8 +24,6 @@ struct Sidebar: View {
     @Local private var owners: [Int: Int] = [:]
     @Local private var categories: [SidebarCategory] = []
     @Local private var loaded = false
-    /// 마지막 방 목록 읽기가 실패했다(빈 목록과 구분)
-    @Local private var loadFailed = false
     @Local private var sheet: SidebarSheet?
     /// 끌어 온 것을 놓을 수 있는 곳 중 지금 위에 있는 곳(가로선·강조용)
     @Local private var dropTarget: String?
@@ -57,6 +55,8 @@ struct Sidebar: View {
         if case .room(let id, _, _) = app.screen { id } else { nil }
     }
 
+    /// 마지막 방 목록 읽기가 실패했다(빈 목록과 구분)
+    private var loadFailed: Bool { app.roomListFailed }
     private var sections: [SidebarSection] { SidebarLayout.sections(rooms: rooms, categories: categories) }
 
     var body: some View {
@@ -87,7 +87,8 @@ struct Sidebar: View {
         .frame(maxHeight: .infinity, alignment: .top)
         .background(Theme.panel)
         .sheet(item: $sheet) { which in sheetContent(which) }
-        .task(id: app.roomsVersion) { await load() }
+        .task(id: app.roomsStamp) { apply() }
+        .task { if app.roomList == nil { app.reloadRooms() } } // 처음 뜰 때 아직 못 읽었으면 읽는다
     }
 
     // MARK: 칸
@@ -106,7 +107,7 @@ struct Sidebar: View {
     private var loadFailedRow: some View {
         HStack(spacing: 8) {
             Text("방 목록을 불러오지 못했어요").typo(.caption).foregroundStyle(Theme.dangerText)
-            Button("다시 시도") { Task { await load() } }.buttonStyle(.text)
+            Button("다시 시도") { app.reloadRooms() }.buttonStyle(.text)
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 12).padding(.top, 8)
@@ -313,7 +314,7 @@ struct Sidebar: View {
                 errors: Self.nameErrors,
                 onSubmit: { v in
                     _ = try await app.call("createCategory", .object(["name": .string(v["name"] ?? "")]), toast: false)
-                    app.roomsVersion += 1
+                    app.reloadRooms()
                 })
         case .renameCategory(let c):
             FormSheet(
@@ -322,14 +323,14 @@ struct Sidebar: View {
                 errors: Self.nameErrors,
                 onSubmit: { v in
                     _ = try await app.call("updateCategory", .object(["id": .number(Double(c.id)), "name": .string(v["name"] ?? "")]), toast: false)
-                    app.roomsVersion += 1
+                    app.reloadRooms()
                 })
         case .deleteCategory(let c):
             ConfirmSheet(title: "카테고리를 삭제할까요?", message: "안에 있던 방은 분류 안 됨으로 옮겨져요",
                          confirmLabel: "삭제", danger: true) {
                 Task {
                     _ = try? await app.call("deleteCategory", .object(["id": .number(Double(c.id))]))
-                    app.roomsVersion += 1
+                    app.reloadRooms()
                 }
             }
         case .renameRoom(let r):
@@ -338,7 +339,7 @@ struct Sidebar: View {
                 fields: [.init(id: "name", label: "방 이름", value: r.name)],
                 onSubmit: { v in
                     _ = try await app.call("renameRoom", .object(["roomId": .number(Double(r.id)), "name": .string(v["name"] ?? "")]), toast: false)
-                    app.roomsVersion += 1
+                    app.reloadRooms()
                 })
         case .leaveRoom(let r):
             ConfirmSheet(title: "방에서 나갈까요?",
@@ -364,7 +365,7 @@ struct Sidebar: View {
             "roomId": .number(Double(r.id)), "pinned": .bool(pinned),
             "categoryId": categoryId.map { .number(Double($0)) } ?? .null, "position": .number(position),
         ]))
-        app.roomsVersion += 1
+        app.reloadRooms()
     }
 
     private func setCategory(_ id: Int, _ change: (inout SidebarCategory) -> Void) {
@@ -375,7 +376,7 @@ struct Sidebar: View {
         var a = fields
         a["id"] = .number(Double(c.id))
         _ = try? await app.call("updateCategory", .object(a))
-        app.roomsVersion += 1
+        app.reloadRooms()
     }
 
     private func leave(_ r: SidebarRoom) async {
@@ -385,7 +386,7 @@ struct Sidebar: View {
         app.toast("방에서 나왔어요")
         app.forgetRoom(r.id)
         if currentRoomId == r.id { app.screen = .rooms }
-        app.roomsVersion += 1
+        app.reloadRooms()
     }
 
     // MARK: 끌어서 놓기
@@ -432,9 +433,9 @@ struct Sidebar: View {
 
     // MARK: 읽기
 
-    private func load() async {
-        loadFailed = false
-        if let j = try? await app.call("listRooms") {
+    /// AppModel 이 읽어 둔 방 목록을 이 사이드바 상태로 옮긴다(읽기는 AppModel 한 곳)
+    private func apply() {
+        if let j = app.roomList {
             let list = j["rooms"]?.array ?? []
             rooms = list.compactMap { r in
                 guard let id = r["id"]?.int else { return nil }
@@ -446,12 +447,8 @@ struct Sidebar: View {
                 guard let id = c["id"]?.int else { return nil }
                 return SidebarCategory(id: id, name: c["name"]?.string ?? "", position: c["position"]?.number ?? 0, collapsed: c["collapsed"]?.bool ?? false)
             }
-            for r in rooms { app.roomNames[r.id] = r.name }
             loaded = true
-        } else {
-            loadFailed = true
         }
-        app.roomsLoaded = true
     }
 }
 

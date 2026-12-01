@@ -59,7 +59,7 @@ final class CaptureDriver {
             await app.ensureUser()
             app.roomsLoaded = false
             app.claudeLoaded = false
-            app.roomsVersion += 1 // 사이드바가 이미 떠 있으면 다시 읽게 한다
+            app.reloadRooms() // 사이드바가 이미 떠 있으면 다시 읽게 한다
             app.screen = .rooms
             for _ in 0..<50 where !(app.roomsLoaded && app.claudeLoaded) { try? await Task.sleep(for: .milliseconds(100)) }
         case "room":
@@ -143,9 +143,8 @@ final class CaptureDriver {
             guard let png = Self.bigPNG(width: 6000, height: 4000) else { return report(false, "이미지 못 만듦") }
             var maxGap: Duration = .zero
             var last = clock.now
-            var ticking = true
             let ticker = Task { @MainActor in
-                while ticking {
+                while !Task.isCancelled {
                     try? await Task.sleep(for: .milliseconds(5))
                     let now = clock.now
                     maxGap = max(maxGap, now - last)
@@ -161,7 +160,7 @@ final class CaptureDriver {
                 try? await Task.sleep(for: .milliseconds(10))
             }
             try? await Task.sleep(for: .milliseconds(100)) // 미리보기를 그린 뒤까지
-            ticking = false
+            ticker.cancel()
             await ticker.value
             for a in room.composer.attachments { room.composer.removeAttachment(a.id) }
             report(thumb != nil && maxGap < .milliseconds(100), "추가 호출 \(ms(call))ms · 미리보기 \(thumb.map { "\(ms($0))ms" } ?? "안 생김") · 메인 최대 멈춤 \(ms(maxGap))ms · 원본 \(png.count / 1024)KB")

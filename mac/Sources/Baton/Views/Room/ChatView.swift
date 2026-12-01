@@ -96,7 +96,9 @@ struct ChatView: View {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     topRow.id("top")
                     ForEach(model.rows) { row in
-                        ChatItemView(row: row, model: model)
+                        // 줄 내용을 VStack 하나로 감싸면 긴 방(줄 1,000 넘게)에서 이벤트마다 목록 전체를 훑는 비용이 준다(원인은 미확인, 실측).
+                        // .id 는 감싼 바깥에 둔다(scrollTo 대상)
+                        VStack(spacing: 0) { ChatItemView(row: row, model: model) }
                             .padding(.top, isItem(row) ? row.gap : 0)
                             .id(row.id)
                     }

@@ -3,6 +3,8 @@ import SwiftUI
 /// 마크다운 블록을 SwiftUI 로 그린다. 제목 크기는 점검표 2.1(h1 17 · h2 15 · h3 15)
 struct MarkdownView: View {
     let blocks: [MarkdownBlock]
+    /// 방 답 조각 key. 있으면 서식 입힌 글을 방 모델이 기억한다(body 마다 다시 입히지 않게)
+    var cacheKey: String?
     /// 미리보기 창처럼 방 모델이 없으면 @outputs 한 줄도 글로 그린다
     @Environment(RoomModel.self) private var room: RoomModel?
     @Environment(\.textPickable) private var pickable
@@ -13,13 +15,12 @@ struct MarkdownView: View {
             if room != nil, pickable {
                 // 방 답: 이어진 글 블록(문단·목록·인용문·제목)을 텍스트 뷰 하나로 — 여러 문단에 걸쳐 고를 수 있다.
                 // 코드 블록·표·구분선·시각화 줄에서만 끊긴다
-                ForEach(Array(MarkdownFlow.segments(blocks).enumerated()), id: \.offset) { i, seg in
+                let pieces = cacheKey.flatMap { room?.flowPieces($0, blocks) } ?? FlowPiece.make(blocks)
+                ForEach(Array(pieces.enumerated()), id: \.offset) { i, piece in
                     Group {
-                        switch seg {
-                        case .flow(let flow, let first):
-                            SelectableText(text: MarkdownStyle.flow(flow)).padding(.top, !first && flow.first.map(isHeading) == true ? 8 : 0)
-                        case .block(let block, let first):
-                            blockView(block, pick: true).padding(.top, !first && isHeading(block) ? 8 : 0)
+                        switch piece {
+                        case .flow(let text, let pad): SelectableText(text: text).padding(.top, pad ? 8 : 0)
+                        case .block(let block, let pad): blockView(block, pick: true).padding(.top, pad ? 8 : 0)
                         }
                     }
                     .environment(\.selKey, selKey?.appending(i))
@@ -34,7 +35,8 @@ struct MarkdownView: View {
         .textSelection(.enabled)
     }
 
-    private func isHeading(_ b: MarkdownBlock) -> Bool { if case .heading = b { true } else { false } }
+    nonisolated fileprivate static func isHeading(_ b: MarkdownBlock) -> Bool { if case .heading = b { true } else { false } }
+    private func isHeading(_ b: MarkdownBlock) -> Bool { Self.isHeading(b) }
 
     @ViewBuilder
     /// pick: 방 답(채팅 고르기) — 코드 블록·표 칸도 고를 수 있는 조각으로
@@ -102,6 +104,21 @@ struct MarkdownView: View {
     }
 }
 
+/// 방 답 마크다운을 그리기 직전 모양으로: 이어진 글은 서식 입힌 글 하나로, 나머지는 블록 그대로. pad: 위 여백 8(답 첫 블록이 아닌 제목)
+enum FlowPiece {
+    case flow(NSAttributedString, pad: Bool)
+    case block(MarkdownBlock, pad: Bool)
+
+    static func make(_ blocks: [MarkdownBlock]) -> [FlowPiece] {
+        MarkdownFlow.segments(blocks).map { seg in
+            switch seg {
+            case .flow(let flow, let first): .flow(MarkdownStyle.flow(flow), pad: !first && flow.first.map(MarkdownView.isHeading) == true)
+            case .block(let block, let first): .block(block, pad: !first && MarkdownView.isHeading(block))
+            }
+        }
+    }
+}
+
 /// 코드 블록: 12/18 고정폭, 줄바꿈 없이 가로 스크롤
 struct CodeBlockView: View {
     let text: String
@@ -139,25 +156,36 @@ extension CodeBlockView {
     }
 }
 
-/// 인라인 서식(굵게·기울임·코드·취소선·링크)을 Pretendard 글꼴·색으로 바꾼다
+/// 인라인 서식(굵게·기울임·코드·취소선·링크)을 Pretendard 글꼴·색으로 바꾼다. 규칙은 `Inline` 하나, 출력은 SwiftUI(apply)·AppKit(ns) 두 가지
 enum MarkdownStyle {
+    /// 글 조각 하나의 서식 규칙: 코드는 고정폭(1 작게)·카드 바탕, 굵게는 보통 굵기일 때만 bold
+    struct Inline {
+        var code: Bool
+        var weight: Fonts.Weight
+        var italic: Bool
+        var strike: Bool
+
+        init(_ intent: InlinePresentationIntent?, weight: Fonts.Weight) {
+            let i = intent ?? []
+            code = i.contains(.code)
+            self.weight = i.contains(.stronglyEmphasized) && weight == .regular ? .bold : weight
+            italic = i.contains(.emphasized)
+            strike = i.contains(.strikethrough)
+        }
+    }
+
+    /// 링크는 강조색 + 밑줄(AppKit 쪽은 NSTextView 의 linkTextAttributes 가 칠한다)
     static func apply(_ source: AttributedString, size: CGFloat, weight: Fonts.Weight, color: Color, sizeOverride: CGFloat? = nil) -> AttributedString {
         var out = source
         let base = sizeOverride ?? size
         for run in source.runs {
-            let intent = run.inlinePresentationIntent ?? []
-            var font: Font
-            if intent.contains(.code) {
-                font = .system(size: base - 1, design: .monospaced)
-                out[run.range].backgroundColor = Theme.card
-            } else {
-                let strong = intent.contains(.stronglyEmphasized)
-                font = Fonts.font(base, strong && weight == .regular ? .bold : weight)
-            }
-            if intent.contains(.emphasized) { font = font.italic() }
+            let look = Inline(run.inlinePresentationIntent, weight: weight)
+            var font: Font = look.code ? .system(size: base - 1, design: .monospaced) : Fonts.font(base, look.weight)
+            if look.code { out[run.range].backgroundColor = Theme.card }
+            if look.italic { font = font.italic() }
             out[run.range].font = font
             out[run.range].foregroundColor = color
-            if intent.contains(.strikethrough) { out[run.range].strikethroughStyle = .single }
+            if look.strike { out[run.range].strikethroughStyle = .single }
             if run.link != nil {
                 out[run.range].foregroundColor = Theme.accentText
                 out[run.range].underlineStyle = .single

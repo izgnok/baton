@@ -34,13 +34,19 @@ final class PreviewState {
     var edit = PreviewEdit.State.notText
     var pending: Pending?
     /// 이 창 안에만 띄우는 토스트(메인 창 토스트와 겹치지 않게)
-    var toastText: String?
+    let toasts = ToastModel()
     /// 보기 내용을 바꿀 때마다 올라간다(HTML 뷰를 다시 만들게)
     private(set) var version = 0
     /// 마지막으로 읽거나 저장한 글. draft 와 다르면 저장 안 한 변경이 있다
     private var saved = ""
     @ObservationIgnored private var fileURL: URL?
     @ObservationIgnored private var data = Data()
+    /// 지금 그린 내용을 읽은 파일의 표식. 같으면 다시 읽지 않는다
+    @ObservationIgnored private var signature: FileSignature?
+    /// 읽기 일련번호. 읽는 동안 더 새 읽기가 시작됐으면 이 결과는 버린다(늦게 끝난 옛 읽기가 새 내용을 덮지 않게)
+    @ObservationIgnored private var readSerial = 0
+    /// 코어의 미리보기 한도(service.js PREVIEW_MAX)
+    private static let readMax = 50 * 1024 * 1024
     /// 창을 확인 없이 닫는다(창 쪽이 채운다)
     @ObservationIgnored var forceClose: (() -> Void)?
 
@@ -61,10 +67,13 @@ final class PreviewState {
             }
             fileURL = URL(fileURLWithPath: p)
         }
+        readSerial += 1
+        let serial = readSerial
         guard let j = try? await room.req("readShared", ["path": .string(path)], toast: initial) else {
             if initial { forceClose?() }
             return
         }
+        guard serial == readSerial else { return }
         if j["tooBig"]?.bool == true { content = .tooBig; edit = .notText; return }
         guard let d = j["base64"]?.string.flatMap({ Data(base64Encoded: $0) }) else {
             if initial { forceClose?() }
@@ -73,6 +82,28 @@ final class PreviewState {
         // 편집 중이면 그대로 둔다(저장할 때 공유 폴더 동기화가 충돌을 처리)
         if mode == .edit || (!initial && d == data) { return }
         show(d)
+        signature = fileURL.flatMap { FileSignature(path: $0.path) }
+    }
+
+    /// 공유 파일이 바뀌었다는 알림: 내 맥 사본의 크기·수정 시각이 그대로면 아무것도 안 하고, 바뀌었으면 사본을 백그라운드에서 직접 읽는다
+    /// (코어를 거치는 base64 는 큰 파일에서 알림 처리를 막고 메모리를 크게 쓴다). 사본이 없으면 예전처럼 코어에 읽어 달라고 한다.
+    /// 코어의 공유 폴더 동기화가 알림보다 늦을 수 있어 그대로였으면 한 번 더 본다(`retry`)
+    func refresh(retry: Bool = true) async {
+        guard mode == .view else { return }
+        guard let url = fileURL, let sig = FileSignature(path: url.path) else { return await load(initial: false) }
+        if sig == signature {
+            guard retry else { return }
+            try? await Task.sleep(for: .seconds(1.5))
+            return await refresh(retry: false)
+        }
+        if sig.size > Self.readMax { content = .tooBig; edit = .notText; signature = sig; return }
+        readSerial += 1
+        let serial = readSerial
+        let d = await Task.detached { try? Data(contentsOf: url) }.value
+        // 읽는 사이 편집을 시작했거나 더 새 읽기가 시작됐으면 그대로 둔다
+        guard let d, mode == .view, serial == readSerial else { return }
+        signature = sig
+        if d != data { show(d) }
     }
 
     private func show(_ d: Data) {
@@ -129,16 +160,14 @@ final class PreviewState {
         }
         saved = draft
         show(Data(draft.utf8))
+        signature = FileSignature(path: url.path)
         toast(PreviewEdit.savedToast)
         // 폴더 감시가 1.5초 뒤 올리지만 바로 올린다
         Task { _ = try? await room.req("listShared", toast: false) }
         return true
     }
 
-    private func toast(_ text: String) {
-        toastText = text
-        Task { try? await Task.sleep(for: .seconds(2.5)); if toastText == text { toastText = nil } }
-    }
+    private func toast(_ text: String) { toasts.show(text) }
 }
 
 // MARK: 창 관리
@@ -224,7 +253,7 @@ final class PreviewWindows {
     func sharedChanged(room: RoomModel) {
         for it in items where it.room === room && it.state.mode == .view {
             let s = it.state
-            Task { await s.load(initial: false) }
+            Task { await s.refresh() }
         }
     }
 }
@@ -260,8 +289,7 @@ struct PreviewView: View {
         .padding(20)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Theme.bg)
-        .overlay(alignment: .bottom) { ToastView(text: state.toastText) }
-        .animation(.easeOut(duration: 0.2), value: state.toastText)
+        .overlay(alignment: .bottom) { ToastHost(model: state.toasts) }
         .environment(\.openURL, OpenURLAction { url in
             MainActor.assumeIsolated { MacActions.openURL(url) }
             return .handled

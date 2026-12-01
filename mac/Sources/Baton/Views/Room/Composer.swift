@@ -211,12 +211,19 @@ struct Composer: View {
             .frame(height: cm.fieldHeight)
             .background(RoundedRectangle(cornerRadius: Theme.radius).fill(Theme.card))
             .overlay(RoundedRectangle(cornerRadius: Theme.radius).strokeBorder(cm.focused || cm.dropTargeted ? Theme.accent : .clear, lineWidth: 2))
-            .overlay(alignment: .leading) {
-                if cm.text.isEmpty {
-                    Text(cm.placeholder).typo(.body).foregroundStyle(Theme.sub)
-                        .padding(.leading, 12).lineLimit(1).allowsHitTesting(false)
-                }
-            }
+            .overlay(alignment: .leading) { PlaceholderOverlay(cm: cm) }
+    }
+}
+
+/// 입력칸 안내 글. 글자마다 바뀌는 `cm.text` 는 여기서만 읽어, 한 글자마다 입력창 전체가 다시 계산되지 않게 한다
+private struct PlaceholderOverlay: View {
+    let cm: ComposerModel
+
+    var body: some View {
+        if cm.text.isEmpty {
+            Text(cm.placeholder).typo(.body).foregroundStyle(Theme.sub)
+                .padding(.leading, 12).lineLimit(1).allowsHitTesting(false)
+        }
     }
 }
 

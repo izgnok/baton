@@ -54,6 +54,8 @@ public struct BackgroundTask: Equatable, Sendable, Identifiable {
     public var endedAt: Double?
     /// 이 작업이 속한 요청 id(화면이 [중단]·출력 읽기를 그 요청으로 보낸다)
     public var requestId: Int = 0
+    /// 그 요청을 보낸 사람 id([중단]은 요청자 또는 방장만)
+    public var requesterId: Int?
 
     public init(id: String, name: String, agent: Bool, startedAt: Double, running: Bool = true, type: String = "", detail: String = "",
                 toolUseId: String? = nil, status: Status? = nil, summary: String? = nil, ambient: Bool = false) {

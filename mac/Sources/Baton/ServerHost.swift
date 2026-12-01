@@ -112,7 +112,7 @@ final class ServerHost {
                 let ok = await Self.responds(port: port)
                 if Task.isCancelled { return }
                 if ok { state = .running } else if state == .running { state = .starting }
-                try? await Task.sleep(for: .seconds(1))
+                try? await Task.sleep(for: .seconds(state == .running ? 5 : 1))  // 뜬 뒤엔 가끔만
             }
         }
     }

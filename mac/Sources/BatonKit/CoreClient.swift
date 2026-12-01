@@ -171,26 +171,43 @@ public final class CoreClient: @unchecked Sendable {
     }
 }
 
-/// stderr 를 파일에 이어 쓴다. 1MB 를 넘으면 뒤 512KB 만 남긴다.
+/// stderr 를 파일에 이어 쓴다. 1MB 를 넘으면 뒤 512KB 만 남긴다. 파일 핸들은 열어 두고 이어 쓴다.
 final class LogFile: @unchecked Sendable {
     static let limit: UInt64 = 1_000_000
     static let keep = 512 * 1024
     private let url: URL
     private let lock = NSLock()
+    private var handle: FileHandle?
+    private var size: UInt64 = 0
 
     init(url: URL) { self.url = url }
 
+    deinit { try? handle?.close() }
+
     func append(_ data: Data) {
         lock.withLock {
-            let fm = FileManager.default
-            try? fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-            if !fm.fileExists(atPath: url.path) { fm.createFile(atPath: url.path, contents: nil) }
-            guard let h = try? FileHandle(forWritingTo: url), let size = try? h.seekToEnd() else { return }
-            try? h.write(contentsOf: data)
-            try? h.close()
-            if size + UInt64(data.count) > Self.limit, let all = try? Data(contentsOf: url) {
-                try? Data(all.suffix(Self.keep)).write(to: url)
+            if handle == nil { open() }
+            guard let h = handle else { return }
+            do { try h.write(contentsOf: data) } catch { drop(); return }
+            size += UInt64(data.count)
+            if size > Self.limit {
+                drop()  // 덮어쓰기 전에 닫고, 다음 덧쓰기가 새로 연다
+                if let all = try? Data(contentsOf: url) { try? Data(all.suffix(Self.keep)).write(to: url) }
             }
         }
+    }
+
+    private func open() {
+        let fm = FileManager.default
+        try? fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        if !fm.fileExists(atPath: url.path) { fm.createFile(atPath: url.path, contents: nil) }
+        guard let h = try? FileHandle(forWritingTo: url), let end = try? h.seekToEnd() else { return }
+        handle = h
+        size = end
+    }
+
+    private func drop() {
+        try? handle?.close()
+        handle = nil
     }
 }
