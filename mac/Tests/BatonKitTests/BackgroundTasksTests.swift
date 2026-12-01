@@ -66,8 +66,8 @@ import Testing
         let v = BackgroundTasks.visible(perRequest: [[task("old", false)], [], [task("r", true), task("e", false)], []])
         #expect(v.map(\.id) == ["r", "e"])
         #expect(BackgroundTasks.visible(perRequest: [[], []]).isEmpty)
-        #expect(BackgroundTasks.endedLabel(2, open: false) == "종료됨 2개 ▸")
-        #expect(BackgroundTasks.endedLabel(2, open: true) == "종료됨 2개 ▾")
+        #expect(BackgroundTasks.endedLabel(2, failed: 0, open: false) == "완료 2 ›")
+        #expect(BackgroundTasks.endedLabel(3, failed: 1, open: true) == "완료 3 · 1개 실패 ▾")
     }
 
     @Test func fillsDetailFields() throws {

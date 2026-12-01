@@ -180,6 +180,13 @@ public enum BackgroundTasks {
         return task.detail
     }
 
-    /// 칸 안 줄에 쓰는 이름(길면 말줄임은 화면이 한다)과 "종료됨 n개 ▸"
-    public static func endedLabel(_ n: Int, open: Bool) -> String { "종료됨 \(n)개 \(open ? "▾" : "▸")" }
+    /// 끝난 작업 접힘 줄 "완료 n · m개 실패 ›". 실패가 없으면 "완료 n ›". 실패 부분만 따로 색을 입히려고 세 조각으로 나눈다
+    public static func endedParts(_ n: Int, failed: Int, open: Bool) -> (head: String, failed: String?, tail: String) {
+        ("완료 \(n)", failed > 0 ? "\(failed)개 실패" : nil, open ? "▾" : "›")
+    }
+
+    public static func endedLabel(_ n: Int, failed: Int, open: Bool) -> String {
+        let p = endedParts(n, failed: failed, open: open)
+        return p.failed.map { "\(p.head) · \($0) \(p.tail)" } ?? "\(p.head) \(p.tail)"
+    }
 }
