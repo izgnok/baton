@@ -72,3 +72,11 @@ test('stdio: 입력이 끝나면 onEnd 호출', async () => {
   for (let i = 0; i < 100 && !ended; i++) await new Promise((r) => setTimeout(r, 5));
   assert.equal(ended, true);
 });
+
+test('stdio: slowMs 이상 걸린 호출만 처리·보내기 시간과 크기를 남긴다', async () => {
+  const t = setup({ slow: () => new Promise((r) => setTimeout(() => r({ x: 1 }), 40)), fast: () => 1 }, { slowMs: 30 });
+  t.input.write('{"id":1,"call":"fast"}\n{"id":2,"call":"slow"}\n');
+  await t.until(2);
+  assert.equal(t.logs.length, 1);
+  assert.match(t.logs[0], /^느린 호출 slow 처리 \d+ms · 보내기 \d+ms · 0\.0MB$/);
+});

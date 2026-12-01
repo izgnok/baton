@@ -124,7 +124,7 @@ final class AppModel {
 
     static let defaultHome = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".baton")
 
-    private static var capturing: Bool { ProcessInfo.processInfo.environment["BATON_SCREENSHOT"] != nil }
+    static var capturing: Bool { ProcessInfo.processInfo.environment["BATON_SCREENSHOT"] != nil }
     private static var savedSidebarOpen: Bool {
         capturing ? true : UserDefaults.standard.object(forKey: "sidebarOpen") as? Bool ?? true
     }

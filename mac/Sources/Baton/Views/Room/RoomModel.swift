@@ -279,10 +279,13 @@ final class RoomModel {
         loading = true
         buffer = []
         defer { loading = false }
+        let clock = ContinuousClock()
+        let t0 = clock.now
         guard let data = try? await app.call("openRoom", .object(["roomId": .number(Double(roomId))])) else {
             app.screen = .rooms
             return
         }
+        let t1 = clock.now
         messages = (data["messages"]?.array ?? []).compactMap(ChatMessage.init).sorted { $0.id < $1.id }
         hasMore = data["hasMore"]?.bool ?? false
         state = data["state"]
@@ -301,6 +304,15 @@ final class RoomModel {
         rebuild()
         stick = true
         if app.claude == nil { Task { await app.refreshClaude() } }
+        // 1초 넘게 걸린 열기는 단계별 시간을 core.log 에 남긴다(첫 그리기 = 다음 메인 차례까지)
+        let t2 = clock.now
+        await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in DispatchQueue.main.async { c.resume() } }
+        let t3 = clock.now
+        if t3 - t0 >= .seconds(1) {
+            func ms(_ d: Duration) -> Int { Int(d / .milliseconds(1)) }
+            let text = "방 \(roomId) 열기 \(ms(t3 - t0))ms · 코어 응답 \(ms(t1 - t0))ms · 읽기·묶기 \(ms(t2 - t1))ms · 첫 그리기 \(ms(t3 - t2))ms · 메시지 \(messages.count)개"
+            Task { _ = try? await app.call("log", .object(["text": .string(text)]), toast: false) }
+        }
     }
 
     /// 가지고 있는 가장 오래된 메시지보다 이전 기록을 더 불러와 앞에 붙인다. 이미 있는 id 는 그대로 둔다
@@ -329,7 +341,32 @@ final class RoomModel {
         guard !events.isEmpty else { return }
         if loading { buffer.append(contentsOf: events); return }
         for e in events { apply(e, buffered: false) }
-        rebuild()
+        if AppModel.capturing { rebuild(); return } // 캡처는 알림 바로 뒤에 찍는다
+        scheduleRebuild()
+    }
+
+    private var rebuildPending = false
+    private var lastSlowLog = Date.distantPast
+
+    /// 알림은 하나씩 오고 답이 길면 다시 묶기가 무겁다. 50ms 안에 몰려 온 알림은 한 번에 묶는다
+    private func scheduleRebuild() {
+        guard !rebuildPending else { return }
+        rebuildPending = true
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(50))
+            guard let self else { return }
+            rebuildPending = false
+            let clock = ContinuousClock()
+            let t0 = clock.now
+            rebuild()
+            // 0.2초를 넘으면 core.log 에 남긴다(5초에 한 번까지)
+            let took = clock.now - t0
+            if took >= .milliseconds(200), Date().timeIntervalSince(lastSlowLog) > 5 {
+                lastSlowLog = Date()
+                let text = "방 \(roomId) 다시 묶기 \(Int(took / .milliseconds(1)))ms · 메시지 \(messages.count)개"
+                Task { _ = try? await app.call("log", .object(["text": .string(text)]), toast: false) }
+            }
+        }
     }
 
     func apply(_ e: CoreEvent, buffered: Bool = false) {
@@ -367,7 +404,6 @@ final class RoomModel {
         default:
             break
         }
-        if !buffered { rebuild() }
     }
 
     private static func rank(_ status: String) -> Int {

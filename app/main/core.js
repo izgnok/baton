@@ -37,6 +37,8 @@ if (process.argv.includes('--smoke')) {
     handlers: service.handlers,
     onEnd: () => { service.stop(); process.exit(0); },
   });
+  // 앱이 남기는 느린 단계 기록(core.log 에 같이 쌓인다)
+  server.setHandler('log', ({ text } = {}) => { process.stderr.write(`[앱] ${String(text).slice(0, 500)}\n`); });
   await service.start({ capture: !!cap });
   if (cap) {
     // 장면마다 capture:shot 을 알리고 앱이 captureAck 로 답할 때까지 기다린다
