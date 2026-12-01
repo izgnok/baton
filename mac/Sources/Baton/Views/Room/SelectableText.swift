@@ -79,11 +79,16 @@ struct SelectableText: NSViewRepresentable {
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, nsView tv: PickTextView, context: Context) -> CGSize? {
-        let width = max(1, proposal.width ?? 400)
+        let proposed = proposal.width ?? 400
+        let width = max(1, proposed.isFinite ? proposed : 400)
         guard let lm = tv.layoutManager, let tc = tv.textContainer else { return nil }
+        // 재는 동안만 폭을 바꾸고 화면에 그린 폭으로 되돌린다(고른 글 위치·메뉴 위치가 지금 배치로 계산되게)
+        let shown = tc.containerSize
         tc.containerSize = NSSize(width: width, height: .greatestFiniteMagnitude)
         lm.ensureLayout(for: tc)
-        return CGSize(width: width, height: ceil(lm.usedRect(for: tc).height))
+        let height = ceil(lm.usedRect(for: tc).height)
+        if tv.bounds.width > 0, shown.width != width { tc.containerSize = shown }
+        return CGSize(width: width, height: height)
     }
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
@@ -117,7 +122,7 @@ final class PickTextView: NSTextView {
         Self.active = self
         closeMenu()
         super.mouseDown(with: event) // 고르는 동안 여기서 돈다 — 돌아오면 마우스를 뗀 것
-        showMenuForSelection()
+        showMenuForSelection(at: NSEvent.mouseLocation)
     }
 
     override func keyDown(with event: NSEvent) {
@@ -125,15 +130,22 @@ final class PickTextView: NSTextView {
         super.keyDown(with: event)
     }
 
-    func showMenuForSelection() {
+    /// mouse: 마우스를 뗀 화면 위치. SwiftUI 스크롤 안에서는 이 뷰의 좌표가 그려진 자리와 어긋날 수 있어(실측 300px)
+    /// 창 최상위 뷰에 마우스 자리(그 줄 높이)를 기준으로 띄운다. nil 이면(캡처) 고른 글 자리
+    func showMenuForSelection(at mouse: NSPoint? = nil) {
         let r = selectedRange()
-        guard r.length > 0, let onPick, let picked = QuoteText.selection((string as NSString).substring(with: r)),
-              let lm = layoutManager, let tc = textContainer else { return }
-        let glyphs = lm.glyphRange(forCharacterRange: r, actualCharacterRange: nil)
-        var rect = lm.boundingRect(forGlyphRange: glyphs, in: tc)
-        rect.origin.x += textContainerOrigin.x
-        rect.origin.y += textContainerOrigin.y
-        rect.size.height = min(rect.height, 20) // 고른 글 첫 줄 위에 띄운다
+        guard r.length > 0, let onPick, let picked = QuoteText.selection((string as NSString).substring(with: r)), let window else { return }
+        let line = firstRect(forCharacterRange: r, actualRange: nil)
+        let anchor: NSView
+        let rect: NSRect
+        if let mouse, let root = window.contentView {
+            let h = max(16, line.height)
+            anchor = root
+            rect = root.convert(window.convertFromScreen(NSRect(x: mouse.x - 1, y: mouse.y - h / 2, width: 2, height: h)), from: nil)
+        } else {
+            anchor = self
+            rect = convert(window.convertFromScreen(line), from: nil)
+        }
 
         let pop = NSPopover()
         pop.behavior = .transient
@@ -143,7 +155,7 @@ final class PickTextView: NSTextView {
             onPick(kind, picked)
         })
         Self.popover = pop
-        pop.show(relativeTo: rect, of: self, preferredEdge: .minY)
+        pop.show(relativeTo: rect, of: anchor, preferredEdge: anchor.isFlipped ? .minY : .maxY) // 위쪽
         // 사용자가 채팅을 스크롤하면 닫는다(답을 따라가는 자동 스크롤에는 닫지 않는다)
         if let scroll = enclosingScrollView {
             scrollObserver = NotificationCenter.default.addObserver(forName: NSScrollView.willStartLiveScrollNotification, object: scroll, queue: .main) { [weak self] _ in

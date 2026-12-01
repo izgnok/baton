@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// 오른쪽 칸 "사이드 채팅": 머리(제목 · ✕), 고른 글, 질문과 답, 입력칸(읽기만 · 이 맥에만 남아요)
+/// 오른쪽 칸 "사이드 채팅": 머리(제목 · ✕), 고른 글, 질문과 답, 입력칸
 struct SideChatPanel: View {
     let model: RoomModel
     let side: SideChatModel
@@ -97,7 +97,6 @@ struct SideChatPanel: View {
             }
             .padding(8)
             .boxed()
-            Text("읽기만 · 이 맥에만 남아요").typo(.caption).foregroundStyle(Theme.sub)
         }
         .padding(12)
     }
