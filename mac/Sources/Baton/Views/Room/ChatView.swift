@@ -130,6 +130,8 @@ struct ChatView: View {
                     box.scrolledUp = false
                     reading = true
                 }
+                // 글을 끌어 고르는 동안은 맞추지 않는다(끝점이 움직인다)
+                if model.selection.dragging { return }
                 if y < -20, !reading, !box.following { scrollToBottom(proxy, retry: false, delay: 30) }
                 // 맨 아래를 따라가는 중인데(사용자가 올리지 않음) 진행 줄·펼친 묶음 높이가 늦게 늘어 맨 아래 여백이 화면 밖으로 밀렸으면 다시 맞춘다.
                 // 새 이벤트가 한참 안 오는 동안(생각하는 중) 애매한 위치에 멈춰 있지 않게
@@ -144,7 +146,7 @@ struct ChatView: View {
             }
             .onDisappear { if let m = wheelMonitor { NSEvent.removeMonitor(m) }; wheelMonitor = nil }
             .onChange(of: model.version) {
-                guard ChatFollow.shouldFollow(stick: model.stick, atBottom: !reading) else { return }
+                guard ChatFollow.shouldFollow(stick: model.stick, atBottom: !reading), !model.selection.dragging else { return }
                 // 방 열기·내가 보낸 직후만 높이가 잡힐 때까지 다시 맞춘다. 답이 흘러올 때는 한 번만
                 let stick = model.stick
                 if stick { reading = false }

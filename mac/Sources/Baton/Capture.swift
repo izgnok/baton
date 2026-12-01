@@ -65,6 +65,7 @@ final class CaptureDriver {
         case "room":
             await app.ensureUser()
             PickTextView.closeAnyMenu()
+            app.currentRoom?.selection.clear()
             if opts["tab"]?.string != "side" { app.sideChats = [:] } // 사이드 채팅 장면 뒤 다른 장면에 탭이 남지 않게
             app.screen = .room(id: opts["roomId"]?.int ?? 0, tab: opts["tab"]?.string ?? "repos", preview: opts["preview"]?.string)
             // 방 화면이 만들어져 불러오기를 마칠 때까지(최대 5초), 그 뒤 1.2초(미리보기는 +0.8초) 더 기다린다
@@ -97,10 +98,14 @@ final class CaptureDriver {
             try? await Task.sleep(for: .milliseconds(300))
         }
         if ui["pickMenu"]?.bool == true {
-            // 화면에 보이는 마지막 답 문단의 앞부분을 골라 메뉴를 띄운다
-            if let tv = Self.views(PickTextView.self, in: NSApp.windows.first(where: { $0.isVisible && $0.sheetParent == nil && !($0 is NSPanel) })?.contentView ?? NSView()).last(where: { !$0.visibleRect.isEmpty && $0.string.count > 12 }) {
-                tv.setSelectedRange(NSRange(location: 0, length: min(24, (tv.string as NSString).length)))
-                tv.showMenuForSelection()
+            // 화면에 보이는 조각 중 위쪽 하나의 중간부터 아래쪽 하나의 중간까지 골라 메뉴를 띄운다(줄을 넘는 고르기)
+            let views = Self.views(PickTextView.self, in: NSApp.windows.first(where: { $0.isVisible && $0.sheetParent == nil && !($0 is NSPanel) })?.contentView ?? NSView())
+                .filter { !$0.visibleRect.isEmpty && $0.key != nil && ($0.string as NSString).length > 8 }
+            if let sel = views.first?.selection, let ordered = Optional(views.sorted { SelectionText.less($0.key!, $1.key!, rowIndex: { room.rowIndex[$0] }) }),
+               ordered.count >= 3, let a = ordered.dropLast().dropLast().last, let b = ordered.last {
+                sel.begin(SelPoint(a.key!, 4))
+                sel.extend(SelPoint(b.key!, 6))
+                b.showMenu()
                 try? await Task.sleep(for: .milliseconds(300))
             }
         }

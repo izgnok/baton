@@ -134,12 +134,28 @@ extension MarkdownStyle {
     }
 }
 
-/// 문단 하나를 고를 수 있게 그린다(편집 불가·배경 투명·높이는 글에 맞춤).
-/// 글을 고르고 마우스를 떼면 고른 글 위에 [인용] · [사이드 채팅에서 질문] 메뉴를 띄운다
+private struct SelKeyKey: EnvironmentKey { static let defaultValue: SelKey? = nil }
+
+extension EnvironmentValues {
+    /// 채팅 고르기에서 이 자리의 조각 key(줄 id + 줄 안 경로). nil 이면 채팅 밖(고르기 관리자에 안 붙는다)
+    var selKey: SelKey? {
+        get { self[SelKeyKey.self] }
+        set { self[SelKeyKey.self] = newValue }
+    }
+}
+
+/// 채팅 안 글 조각을 그린다(편집 불가·배경 투명·높이는 글에 맞춤). 방의 채팅 고르기 관리자에 붙어
+/// 드래그가 조각·줄을 넘어 이어지고, 고른 범위는 관리자 값으로 직접 칠한다
 struct SelectableText: NSViewRepresentable {
     let text: NSAttributedString
-    let onOpen: (URL) -> Void
-    let onPick: (TextPick, String) -> Void
+    /// false: 줄바꿈 없이 한 줄씩(코드 블록, 가로 스크롤 안)
+    var wraps = true
+    /// true: 글 폭만큼만 차지한다(말풍선)
+    var hug = false
+    var linkColor: Color = Theme.accentText
+    @Environment(RoomModel.self) private var room: RoomModel?
+    @Environment(\.selKey) private var key
+    @Environment(\.openURL) private var openURL
 
     func makeNSView(context: Context) -> PickTextView {
         let tv = PickTextView(usingTextLayoutManager: false)
@@ -148,91 +164,186 @@ struct SelectableText: NSViewRepresentable {
         tv.drawsBackground = false
         tv.textContainerInset = .zero
         tv.textContainer?.lineFragmentPadding = 0
-        tv.textContainer?.widthTracksTextView = true
+        tv.textContainer?.widthTracksTextView = wraps
         tv.isVerticallyResizable = false
         tv.isHorizontallyResizable = false
-        tv.linkTextAttributes = [.foregroundColor: NSColor(Theme.accentText), .underlineStyle: NSUnderlineStyle.single.rawValue, .cursor: NSCursor.pointingHand]
-        tv.delegate = context.coordinator
+        tv.linkTextAttributes = [.foregroundColor: NSColor(linkColor), .underlineStyle: NSUnderlineStyle.single.rawValue, .cursor: NSCursor.pointingHand]
         tv.textStorage?.setAttributedString(text)
         tv.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        update(tv)
         return tv
     }
 
     func updateNSView(_ tv: PickTextView, context: Context) {
-        context.coordinator.parent = self
-        tv.onPick = onPick
         if !(tv.textStorage?.isEqual(to: text) ?? false) { tv.textStorage?.setAttributedString(text) }
+        update(tv)
     }
+
+    private func update(_ tv: PickTextView) {
+        let open = openURL
+        tv.onOpen = { open($0) }
+        tv.attach(selection: room?.selection, key: key)
+    }
+
+    static func dismantleNSView(_ tv: PickTextView, coordinator: ()) { tv.attach(selection: nil, key: nil) }
 
     func sizeThatFits(_ proposal: ProposedViewSize, nsView tv: PickTextView, context: Context) -> CGSize? {
+        guard let lm = tv.layoutManager, let tc = tv.textContainer else { return nil }
         let proposed = proposal.width ?? 400
         let width = max(1, proposed.isFinite ? proposed : 400)
-        guard let lm = tv.layoutManager, let tc = tv.textContainer else { return nil }
-        // 재는 동안만 폭을 바꾸고 화면에 그린 폭으로 되돌린다(고른 글 위치·메뉴 위치가 지금 배치로 계산되게)
+        // 재는 동안만 폭을 바꾸고 화면에 그린 폭으로 되돌린다
         let shown = tc.containerSize
-        tc.containerSize = NSSize(width: width, height: .greatestFiniteMagnitude)
+        tc.containerSize = NSSize(width: wraps ? width : .greatestFiniteMagnitude, height: .greatestFiniteMagnitude)
         lm.ensureLayout(for: tc)
-        let height = ceil(lm.usedRect(for: tc).height)
-        if tv.bounds.width > 0, shown.width != width { tc.containerSize = shown }
-        return CGSize(width: width, height: height)
-    }
-
-    func makeCoordinator() -> Coordinator { Coordinator(self) }
-
-    final class Coordinator: NSObject, NSTextViewDelegate {
-        var parent: SelectableText
-        init(_ parent: SelectableText) { self.parent = parent }
-
-        func textView(_ textView: NSTextView, clickedOnLink link: Any, at charIndex: Int) -> Bool {
-            let url = (link as? URL) ?? (link as? String).flatMap(URL.init(string:))
-            if let url { parent.onOpen(url) }
-            return true
+        let used = lm.usedRect(for: tc)
+        if tv.bounds.width > 0, shown != tc.containerSize, wraps { tc.containerSize = shown }
+        if hug, wraps, let text = tv.textStorage { // 말풍선: 실제 글 폭(줄 조각 폭은 칸 폭이라 못 쓴다)
+            let tight = text.boundingRect(with: NSSize(width: width, height: .greatestFiniteMagnitude), options: [.usesLineFragmentOrigin, .usesFontLeading])
+            return CGSize(width: min(width, ceil(tight.width) + 1), height: ceil(used.height))
         }
-
-        func textViewDidChangeSelection(_ notification: Notification) {
-            guard let tv = notification.object as? PickTextView, tv.selectedRange().length == 0 else { return }
-            PickTextView.closeAnyMenu()
-        }
+        return CGSize(width: wraps ? width : ceil(used.width) + 1, height: ceil(used.height))
     }
 }
 
-/// 고르기 메뉴를 띄우는 NSTextView. 메뉴는 한 번에 하나, 다른 문단을 누르면 앞 문단의 고르기를 푼다
+/// 채팅 글 조각 뷰. 누르고 끌면 마우스 아래 조각으로 끝점을 옮기며(채팅 끝에 닿으면 자동 스크롤) 줄을 넘어 고른다.
+/// 두 번 누르면 단어, 세 번 누르면 문단. 놓으면 마우스 자리 위에 [인용]·[사이드 채팅에서 질문] 메뉴
 final class PickTextView: NSTextView {
-    var onPick: ((TextPick, String) -> Void)?
-    private static weak var active: PickTextView?
+    var onOpen: ((URL) -> Void)?
+    private(set) weak var selection: ChatSelection?
+    private(set) var key: SelKey?
 
-    override func mouseDown(with event: NSEvent) {
-        if let other = Self.active, other !== self { other.setSelectedRange(NSRange(location: 0, length: 0)) }
-        Self.active = self
-        TextPickPanel.close()
-        super.mouseDown(with: event) // 고르는 동안 여기서 돈다 — 돌아오면 마우스를 뗀 것
-        showMenuForSelection(at: NSEvent.mouseLocation)
+    func attach(selection: ChatSelection?, key: SelKey?) {
+        if self.selection !== selection || self.key != key { self.selection?.unregister(self) }
+        self.selection = selection
+        self.key = key
+        if let selection, key != nil { selection.register(self) }
+        needsDisplay = true
     }
 
-    /// mouse: 마우스를 뗀 화면 위치(그 줄 위에 띄운다). nil 이면(캡처) 고른 글 첫 줄 자리
-    func showMenuForSelection(at mouse: NSPoint? = nil) {
-        let r = selectedRange()
-        // 목록 기호 앞뒤 탭·블록 안 줄바꿈(U+2028)을 글로 되돌린다
-        let raw = (string as NSString).substring(with: r)
-            .replacingOccurrences(of: "\u{2028}", with: "\n")
+    /// 채팅 고르기에 붙은 조각의 원문(목록 탭·문단 안 줄바꿈 U+2028 을 글로 되돌림)
+    var plainText: String {
+        string.replacingOccurrences(of: "\u{2028}", with: "\n")
             .split(separator: "\n", omittingEmptySubsequences: false)
             .map { $0.hasPrefix("\t") ? $0.drop(while: { $0 == "\t" }).replacingOccurrences(of: "\t", with: " ") : $0.replacingOccurrences(of: "\t", with: " ") }
             .joined(separator: "\n")
-        guard r.length > 0, let onPick, let picked = QuoteText.selection(raw), let window else { return }
-        // SwiftUI 스크롤 안에서는 이 뷰의 좌표·NSPopover 위치가 그려진 자리와 어긋난다(실측 300~400px) → 화면 좌표에 직접 놓는다
-        let at = mouse ?? { let l = firstRect(forCharacterRange: r, actualRange: nil); return NSPoint(x: l.midX, y: l.midY) }()
-        TextPickPanel.show(above: at, in: window, scroll: enclosingScrollView) { kind in onPick(kind, picked) }
     }
 
-    /// 인용문 왼쪽 세로줄(3px)
+    private func index(atWindow p: NSPoint) -> Int {
+        characterIndexForInsertion(at: convert(p, from: nil))
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        guard let selection, let key, let window else { return super.mouseDown(with: event) }
+        TextPickPanel.close()
+        window.makeFirstResponder(self)
+        let i = index(atWindow: event.locationInWindow)
+        if event.clickCount >= 2 { // 단어·문단
+            let r = selectionRange(forProposedRange: NSRange(location: min(i, (string as NSString).length), length: 0),
+                                   granularity: event.clickCount == 2 ? .selectByWord : .selectByParagraph)
+            selection.begin(SelPoint(key, r.location))
+            selection.extend(SelPoint(key, r.location + r.length))
+            showMenu(at: NSEvent.mouseLocation)
+            return
+        }
+        selection.begin(SelPoint(key, i))
+        selection.dragging = true
+        defer { selection.dragging = false }
+        var moved = false
+        var lastDrag = event
+        let scroll = outerScrollView
+        NSEvent.startPeriodicEvents(afterDelay: 0.05, withPeriod: 0.05)
+        defer { NSEvent.stopPeriodicEvents() }
+        loop: while let e = window.nextEvent(matching: [.leftMouseDragged, .leftMouseUp, .periodic]) {
+            switch e.type {
+            case .leftMouseDragged:
+                moved = true
+                lastDrag = e
+                track(e.locationInWindow, in: window)
+            case .periodic:
+                // 채팅 칸 위·아래 밖으로 끌고 있으면 그쪽으로 스크롤하며 계속 고른다
+                if moved, let clip = scroll?.contentView, clip.autoscroll(with: lastDrag) { track(lastDrag.locationInWindow, in: window) }
+            default:
+                break loop
+            }
+        }
+        if !moved {
+            selection.clear()
+            if let url = link(at: i) { onOpen?(url) }
+            return
+        }
+        if !selection.isEmpty { showMenu(at: NSEvent.mouseLocation) }
+    }
+
+    /// 마우스 아래 조각으로 끝점을 옮긴다(조각이 아닌 곳이면 그대로)
+    private func track(_ p: NSPoint, in window: NSWindow) {
+        guard let root = window.contentView, let selection else { return }
+        var v = root.hitTest(root.superview?.convert(p, from: nil) ?? p)
+        while let cur = v, !(cur is PickTextView) { v = cur.superview }
+        guard let tv = v as? PickTextView, tv.selection === selection, let k = tv.key else { return }
+        selection.extend(SelPoint(k, tv.index(atWindow: p)))
+    }
+
+    private var outerScrollView: NSScrollView? {
+        var s = enclosingScrollView
+        while let up = s?.enclosingScrollView { s = up }
+        return s
+    }
+
+    private func link(at i: Int) -> URL? {
+        guard let storage = textStorage, i < storage.length else { return nil }
+        let v = storage.attribute(.link, at: i, effectiveRange: nil)
+        return (v as? URL) ?? (v as? String).flatMap(URL.init(string:))
+    }
+
+    /// mouse: 마우스를 뗀 화면 위치(그 줄 위에 띄운다). nil 이면(캡처) 이 조각의 고른 글 첫 줄 자리
+    func showMenu(at mouse: NSPoint? = nil) {
+        guard let selection, let window, QuoteText.selection(selection.text) != nil else { return }
+        // SwiftUI 스크롤 안에서는 이 뷰의 좌표·NSPopover 위치가 그려진 자리와 어긋난다(실측 300~400px) → 화면 좌표에 직접 놓는다
+        let at = mouse ?? {
+            let r = key.flatMap { selection.range(of: $0, length: (string as NSString).length) } ?? NSRange(location: 0, length: 0)
+            let l = firstRect(forCharacterRange: r, actualRange: nil)
+            return NSPoint(x: l.midX, y: l.midY)
+        }()
+        TextPickPanel.show(above: at, in: window, scroll: outerScrollView) { kind in selection.pick(kind) }
+    }
+
+    override func copy(_ sender: Any?) {
+        guard let selection, !selection.isEmpty else { return super.copy(sender) }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(selection.text, forType: .string)
+    }
+
+    override func keyDown(with event: NSEvent) {
+        if event.keyCode == 53, let selection, !selection.isEmpty { TextPickPanel.close(); selection.clear(); return } // ESC
+        super.keyDown(with: event)
+    }
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        guard let selection, !selection.isEmpty else { return super.menu(for: event) }
+        let m = NSMenu()
+        m.addItem(withTitle: "복사", action: #selector(copy(_:)), keyEquivalent: "")
+        m.addItem(ClosureMenuItem("인용") { selection.pick(.quote) })
+        m.addItem(ClosureMenuItem("사이드 채팅에서 질문") { selection.pick(.side) })
+        return m
+    }
+
+    /// 고른 범위(관리자 값)와 인용문 왼쪽 세로줄(3px)을 직접 그린다. NSTextView 자체 고르기는 쓰지 않는다(조각마다 따로라 줄을 못 넘는다)
     override func drawBackground(in rect: NSRect) {
         super.drawBackground(in: rect)
         guard let storage = textStorage, let lm = layoutManager, let tc = textContainer else { return }
+        let origin = textContainerOrigin
+        if let selection, let key, let r = selection.range(of: key, length: storage.length) {
+            (window?.isKeyWindow == true ? NSColor.selectedTextBackgroundColor : NSColor.unemphasizedSelectedTextBackgroundColor).setFill()
+            let glyphs = lm.glyphRange(forCharacterRange: r, actualCharacterRange: nil)
+            lm.enumerateEnclosingRects(forGlyphRange: glyphs, withinSelectedGlyphRange: glyphs, in: tc) { box, _ in
+                box.offsetBy(dx: origin.x, dy: origin.y).fill()
+            }
+        }
         NSColor(Theme.line).setFill()
         storage.enumerateAttribute(.quoteBar, in: NSRange(location: 0, length: storage.length)) { v, range, _ in
             guard v != nil else { return }
             let box = lm.boundingRect(forGlyphRange: lm.glyphRange(forCharacterRange: range, actualCharacterRange: nil), in: tc)
-            NSRect(x: textContainerOrigin.x, y: box.minY + textContainerOrigin.y, width: 3, height: box.height).fill()
+            NSRect(x: origin.x, y: box.minY + origin.y, width: 3, height: box.height).fill()
         }
     }
 
@@ -240,9 +351,24 @@ final class PickTextView: NSTextView {
     static func closeAnyMenu() { TextPickPanel.close() }
 }
 
+/// 누르면 closure 를 부르는 메뉴 항목
+private final class ClosureMenuItem: NSMenuItem {
+    private let run: () -> Void
+
+    init(_ title: String, _ run: @escaping () -> Void) {
+        self.run = run
+        super.init(title: title, action: #selector(fire), keyEquivalent: "")
+        target = self
+    }
+
+    required init(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    @objc private func fire() { run() }
+}
+
 /// 고르기 메뉴 창(테두리 없는 작은 창, 본 창의 자식). 바깥 누르기·ESC·사용자 스크롤·창 비활성에 닫는다
 @MainActor
-private enum TextPickPanel {
+enum TextPickPanel {
     private static var panel: NSPanel?
     private static var monitors: [Any] = []
     private static var observers: [NSObjectProtocol] = []

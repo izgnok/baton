@@ -280,6 +280,10 @@ final class RoomModel {
     private(set) var items: [ChatItem] = []
     /// 목록에 그리는 줄(items 를 편 것)
     private(set) var rows: [ChatRow] = []
+    /// 줄 id → 순서(채팅 고르기가 조각 순서를 정한다)
+    @ObservationIgnored private(set) var rowIndex: [String: Int] = [:]
+    /// 채팅 전체 글 고르기
+    @ObservationIgnored private(set) lazy var selection = ChatSelection(room: self)
     /// items 가 바뀔 때마다 올라간다(채팅이 맨 아래로 갈지 정한다)
     private(set) var version = 0
     var stick = false
@@ -796,6 +800,7 @@ final class RoomModel {
             if case .claude(let rid, _, _, _, _, _) = item, lastBlock[rid] == item.id { plan = plans[rid] }
             return ChatRow.rows(item, gap: gap, plan: plan)
         }
+        rowIndex = Dictionary(rows.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { a, _ in a })
         let bg = BackgroundTasks.visible(perRequest: bgPerRequest)
         if bg != background { background = bg }
         if follow { version += 1 }

@@ -35,6 +35,7 @@ struct ChatItemView: View {
 
     var body: some View {
         content
+            .environment(\.selKey, SelKey(row: row.id)) // 채팅 고르기: 이 줄의 조각들
             // 공유 파일 링크는 미리보기 창으로, 그 밖의 링크는 기본대로 연다
             .environment(\.openURL, OpenURLAction { url in
                 guard let path = SharedMention.path(from: url) else { return .systemAction }
@@ -116,21 +117,10 @@ struct HumanMessageView: View {
 
     private var bubbleLimit: CGFloat { max(240, chatWidth * 0.78 - 90) }
 
-    /// 본문 안의 `@inputs/…` 같은 공유 파일 언급은 밑줄 링크로(내 상자는 진녹 바탕이라 글자색 그대로)
-    private var bodyText: AttributedString {
-        var a = SharedMention.linked(AttributedString(m.body))
-        for run in a.runs where run.link != nil {
-            a[run.range].foregroundColor = mine ? Theme.onMine : Theme.accentText
-            a[run.range].underlineStyle = .single
-        }
-        return a
-    }
-
+    /// 채팅 고르기 조각(줄을 넘어 이어 고른다). 내 상자는 진녹 바탕이라 글·링크 색을 바탕에 맞춘다
     private var bubbleText: some View {
-        Text(bodyText)
-            .font(Typo.body.font).lineSpacing(5)
-            .foregroundStyle(mine ? Theme.onMine : Theme.text)
-            .textSelection(.enabled)
+        SelectableText(text: MarkdownStyle.ns(SharedMention.linked(AttributedString(m.body)), size: 15, weight: .regular, color: mine ? Theme.onMine : Theme.text, lineSpacing: 5),
+                       hug: true, linkColor: mine ? Theme.onMine : Theme.accentText)
             .padding(.horizontal, 14).padding(.vertical, 10)
     }
 
@@ -277,6 +267,7 @@ struct PartListView: View {
     let model: RoomModel
     let parts: [ClaudePart]
     let live: Bool
+    @Environment(\.selKey) private var selKey
     @Local private var showAll = false
 
     private static let liveTail = 3
@@ -288,7 +279,9 @@ struct PartListView: View {
             if cut > 0 {
                 Button("이전 \(cut)개 보기") { showAll = true }.buttonStyle(.text)
             }
-            ForEach(Array(visible.dropFirst(cut)), id: \.id) { part in ClaudePartView(model: model, part: part) }
+            ForEach(Array(visible.enumerated().dropFirst(cut)), id: \.element.id) { i, part in
+                ClaudePartView(model: model, part: part).environment(\.selKey, selKey?.appending(i))
+            }
         }
     }
 }
