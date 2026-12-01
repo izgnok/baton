@@ -4,7 +4,7 @@ import Observation
 // MARK: 서버 메시지 → 화면 값
 
 /// Claude 답 안의 한 조각
-indirect enum ClaudePart: Equatable {
+indirect enum ClaudePart: Equatable, Sendable {
     case text(key: String, blocks: [MarkdownBlock])
     case tool(key: String, useId: String, name: String, input: JSON)
     /// 생각 블록. 내용은 비어 올 수 있다. seconds 는 걸린 시간
@@ -26,8 +26,8 @@ indirect enum ClaudePart: Equatable {
 }
 
 /// 방 작업 폴더의 바뀐 코드 카드(rooms_code_changes)
-struct CodeResult: Equatable, Identifiable {
-    struct File: Equatable { var status: String; var path: String }
+struct CodeResult: Equatable, Identifiable, Sendable {
+    struct File: Equatable, Sendable { var status: String; var path: String }
     var id: String
     var name: String
     var files: [File]
@@ -45,7 +45,7 @@ struct ProgressLine: Equatable {
 }
 
 /// claude_event 한 건을 해석한 결과
-struct ParsedEvent: Equatable {
+struct ParsedEvent: Equatable, Sendable {
     var model: String?
     /// 서브에이전트 안에서 온 이벤트면 그 서브에이전트를 띄운 tool_use id
     var parent: String?
@@ -59,7 +59,7 @@ struct ParsedEvent: Equatable {
     var at: Double = 0
 
     init?(id: Int, body: String, at: Double) {
-        guard let ev = try? JSONDecoder().decode(JSON.self, from: Data(body.utf8)) else { return nil }
+        guard let ev = try? JSON(parsing: Data(body.utf8)) else { return nil }
         self.at = at
         parent = ev["parent_tool_use_id"]?.string
         run = RunEvent.parse(ev, id: id, at: at)
@@ -115,11 +115,12 @@ struct ParsedEvent: Equatable {
     }
 }
 
-struct ChatMessage: Identifiable, Equatable {
+struct ChatMessage: Identifiable, Equatable, Sendable {
     let id: Int
     let userId: Int?
     let userName: String?
     let kind: String
+    /// claude_event 는 해석(event)한 뒤 원문을 들고 있지 않는다(방당 수 MB). 사람 말풍선·요청·공지만 쓴다
     let body: String
     let status: String
     let requestId: Int?
@@ -136,13 +137,47 @@ struct ChatMessage: Identifiable, Equatable {
         userId = j["userId"]?.int
         userName = j["userName"]?.string
         kind = j["kind"]?.string ?? ""
-        body = j["body"]?.string ?? ""
+        let rawBody = j["body"]?.string ?? ""
+        body = kind == "claude_event" ? "" : rawBody
         status = j["status"]?.string ?? ""
         requestId = j["requestId"]?.int
         error = j["error"]?.string
         createdAt = j["createdAt"]?.number ?? 0
         answeredAt = j["answeredAt"]?.number
-        event = kind == "claude_event" ? ParsedEvent(id: id, body: body, at: createdAt) : nil
+        event = kind == "claude_event" ? ParsedEvent(id: id, body: rawBody, at: createdAt) : nil
+    }
+
+    /// 이벤트는 id 가 같으면 내용도 같다(해석 결과를 깊게 비교하지 않는다. 방을 다시 읽을 때 messages 비교가 무거워진다)
+    static func == (a: ChatMessage, b: ChatMessage) -> Bool {
+        a.id == b.id && a.userId == b.userId && a.userName == b.userName && a.kind == b.kind && a.body == b.body
+            && a.status == b.status && a.requestId == b.requestId && a.error == b.error && a.createdAt == b.createdAt
+            && a.answeredAt == b.answeredAt && (a.event == nil) == (b.event == nil)
+    }
+}
+
+/// 서버 메시지 목록 → ChatMessage. 이벤트 본문 해석·마크다운이 무거워(2,400개에 메인 약 100ms) 메인 밖에서 병렬로 한다
+enum MessageBuilder {
+    /// id 순으로 정렬해 돌려준다. 호출한 쪽(메인)은 결과만 받아 대입한다
+    static func build(_ arr: [JSON]) async -> [ChatMessage] {
+        await Task.detached(priority: .userInitiated) { buildSync(arr) }.value
+    }
+
+    nonisolated static func buildSync(_ arr: [JSON]) -> [ChatMessage] {
+        let chunk = 32
+        let chunks = (arr.count + chunk - 1) / chunk
+        let slots = Slots(chunks)
+        DispatchQueue.concurrentPerform(iterations: chunks) { c in
+            slots.set(c, arr[(c * chunk)..<min(arr.count, (c + 1) * chunk)].compactMap(ChatMessage.init))
+        }
+        return slots.all().sorted { $0.id < $1.id }
+    }
+
+    private final class Slots: @unchecked Sendable {
+        private let lock = NSLock()
+        private var parts: [[ChatMessage]]
+        init(_ n: Int) { parts = Array(repeating: [], count: n) }
+        func set(_ i: Int, _ v: [ChatMessage]) { lock.withLock { parts[i] = v } }
+        func all() -> [ChatMessage] { lock.withLock { parts.flatMap { $0 } } }
     }
 }
 
@@ -262,6 +297,8 @@ final class RoomModel {
 
     @ObservationIgnored private var loading = false
     @ObservationIgnored private var buffer: [CoreEvent] = []
+    /// 방을 읽은 직후 쌓아 둔 알림을 반영하는 동안, 그 알림이 이미 바꾼 메시지 id(순서 검사는 읽은 값과만 한다)
+    @ObservationIgnored private var bufferedIds: Set<Int> = []
     @ObservationIgnored private var scrollSerial = 0
     /// 입력창 상태(글·대상·자동완성). init 끝에서 만든다
     @ObservationIgnored private(set) var composer: ComposerModel!
@@ -317,6 +354,12 @@ final class RoomModel {
 
     func start() async {
         _ = app.takeRoomEvents(roomId) // 지금 읽는 서버 상태보다 오래된 알림은 버린다
+        if loaded {
+            // 기억한 방: 미뤄 둔 묶기를 하고 바로 보여 준 뒤, 뒤에서 최신 기록으로 맞춘다
+            if needsRebuild { needsRebuild = false; rebuild() }
+            stick = true
+            version += 1
+        }
         await load()
     }
 
@@ -332,7 +375,7 @@ final class RoomModel {
             return
         }
         let t1 = clock.now
-        messages = (data["messages"]?.array ?? []).compactMap(ChatMessage.init).sorted { $0.id < $1.id }
+        messages = await MessageBuilder.build(data["messages"]?.array ?? []) // 읽는 동안 도착한 알림은 계속 buffer 에 쌓인다
         hasMore = data["hasMore"]?.bool ?? false
         state = data["state"]
         memberStatus = [:]
@@ -346,7 +389,9 @@ final class RoomModel {
         let pending = buffer
         buffer = []
         loading = false
+        bufferedIds = []
         for e in pending { apply(e, buffered: true) }
+        bufferedIds = []
         rebuild()
         stick = true
         if app.claude == nil { Task { await app.refreshClaude() } }
@@ -372,7 +417,8 @@ final class RoomModel {
         // 읽는 사이 방을 다시 불러왔으면(목록이 바뀜) 이 결과는 버린다
         guard messages.first?.id == beforeId else { return }
         let known = Set(messages.map(\.id))
-        let older = (data["messages"]?.array ?? []).compactMap(ChatMessage.init).filter { !known.contains($0.id) }
+        let older = await MessageBuilder.build((data["messages"]?.array ?? []).filter { !known.contains($0["id"]?.int ?? -1) })
+        guard messages.first?.id == beforeId else { return } // 해석하는 사이 또 바뀌었으면 버린다
         olderAnchor = items.first?.id
         messages = (older + messages).sorted { $0.id < $1.id }
         hasMore = data["hasMore"]?.bool ?? false
@@ -388,9 +434,23 @@ final class RoomModel {
         if loading { buffer.append(contentsOf: events); return }
         for e in events { apply(e, buffered: false) }
         if AppModel.capturing { rebuild(); return } // 캡처는 알림 바로 뒤에 찍는다
+        // 화면에 없는 기억한 방은 들어갈 때 한 번 묶는다
+        guard app.currentRoom === self else { needsRebuild = true; return }
         scheduleRebuild()
     }
 
+    /// 끝난 요청의 답 블록·백그라운드 작업 계산 결과. 요청 상태·답 끝남·이벤트 수가 같으면 다시 묶을 때 재사용한다
+    private struct BlockEntry {
+        var status: String
+        var answeredAt: Double?
+        var events: Int
+        var blocks: [(anchor: Int, item: ChatItem)]
+        var bg: [BackgroundTask]
+    }
+    @ObservationIgnored private var blockCache: [Int: BlockEntry] = [:]
+    /// 이벤트가 아직 없는 실행 중 요청을 처음 본 시각(ms). 진행 시간을 실행 시작부터 잰다
+    @ObservationIgnored private var runStartSeen: [Int: Double] = [:]
+    private var needsRebuild = false
     private var rebuildPending = false
     private var lastSlowLog = Date.distantPast
 
@@ -420,7 +480,16 @@ final class RoomModel {
         switch p["type"]?.string {
         case "message.new", "message.update":
             guard let json = p["message"], let m = ChatMessage(json), json["roomId"]?.int == roomId else { return }
-            if buffered, let old = messages.first(where: { $0.id == m.id }), Self.rank(m.status) < Self.rank(old.status) { return }
+            let old = buffered || m.kind == "claude_request" ? messages.first(where: { $0.id == m.id }) : nil
+            if buffered {
+                if let old, RequestStatus.isStale(incoming: m.status, existing: old.status, existingFromBuffer: bufferedIds.contains(m.id)) { return }
+                bufferedIds.insert(m.id)
+            }
+            // [다시 보내기]: 서버가 옛 이벤트와 답 끝남을 지웠으니 맥도 이 요청의 옛 이벤트를 지우고 새로 묶는다
+            if let old, m.kind == "claude_request", RequestStatus.isRetry(old: old.status, new: m.status) {
+                messages.removeAll { $0.kind == "claude_event" && $0.requestId == m.id }
+                runStartSeen[m.id] = nil
+            }
             upsert(m)
             if m.kind == "claude_request", m.status == "done" { sharedChanged() } // Claude 가 만든 파일이 공유 목록에 생겼을 수 있다
             if m.kind == "claude_request", m.userId == me, m.status == "done" { repos.codeStatus = repos.codeStatus.filter { $0.value != "local_changes" } } // 내 실행이 끝나면 내가 고친 내용은 함께 올라갔다
@@ -430,7 +499,7 @@ final class RoomModel {
                 PreviewWindows.shared.sharedChanged(room: self)
             }
         case "local.repos":
-            if p["roomId"]?.int == roomId, tab == "repos" { Task { await repos.refresh() } }
+            if p["roomId"]?.int == roomId, tab == "repos", app.currentRoom === self { Task { await repos.refresh() } }
         case "local.code":
             if p["roomId"]?.int == roomId, let rid = p["repoId"]?.int { repos.codeStatus[rid] = p["status"]?.string }
         case "local.sharedConflict":
@@ -438,25 +507,21 @@ final class RoomModel {
         case "room.state":
             if p["state"]?["room"]?["id"]?.int == roomId {
                 state = p["state"]
-                if tab == "repos" { Task { await repos.refresh() } }
+                if tab == "repos", app.currentRoom === self { Task { await repos.refresh() } }
             }
         case "room.delete":
+            // 기억해 둔 방에도 알림이 오므로, 지금 보고 있는 방일 때만 목록으로 보낸다
             if p["roomId"]?.int == roomId, !leaving {
-                app.toast("방이 삭제됐어요")
-                app.screen = .rooms
+                app.forgetRoom(roomId)
+                if app.currentRoom === self {
+                    app.toast("방이 삭제됐어요")
+                    app.screen = .rooms
+                }
             }
         case "member.status":
             if p["roomId"]?.int == roomId, let uid = p["userId"]?.int { memberStatus[uid] = Self.memberStatus(p["status"]) }
         default:
             break
-        }
-    }
-
-    private static func rank(_ status: String) -> Int {
-        switch status {
-        case "queued": 0
-        case "running": 1
-        default: 2
         }
     }
 
@@ -516,8 +581,12 @@ final class RoomModel {
 
     /// 내 모델·노력 선택을 이 맥에 저장한다(빈 값 = 방 설정대로)
     func saveMyModel(model: String, effort: String) {
+        let before = myModel
         myModel = (model, effort)
-        Task { _ = try? await app.call("setRoomModel", .object(["roomId": .number(Double(roomId)), "model": .string(model), "effort": .string(effort)])) }
+        Task {
+            do { _ = try await app.call("setRoomModel", .object(["roomId": .number(Double(roomId)), "model": .string(model), "effort": .string(effort)])) }
+            catch { myModel = before }
+        }
     }
 
     /// 내 권한 모드를 이 맥에 저장한다(이 방, 내 요청에만 적용)
@@ -613,16 +682,25 @@ final class RoomModel {
         var blocksAfter: [Int: [ChatItem]] = [:]
         var bgPerRequest: [[BackgroundTask]] = []
         for m in requests {
-            let list = BackgroundTasks.build((events[m.id] ?? []).flatMap(\.run), requestRunning: m.status == "running").map { t -> BackgroundTask in
-                var t = t
-                t.requestId = m.id
-                return t
+            let evs = events[m.id] ?? []
+            let entry: BlockEntry
+            if m.status != "running", let c = blockCache[m.id], c.status == m.status, c.answeredAt == m.answeredAt, c.events == evs.count {
+                entry = c
+            } else {
+                let list = BackgroundTasks.build(evs.flatMap(\.run), requestRunning: m.status == "running").map { t -> BackgroundTask in
+                    var t = t
+                    t.requestId = m.id
+                    return t
+                }
+                entry = BlockEntry(status: m.status, answeredAt: m.answeredAt, events: evs.count, blocks: claudeBlocks(m, evs), bg: list)
+                if m.status != "running" { blockCache[m.id] = entry }
             }
-            bgPerRequest.append(list)
-            for (anchor, block) in claudeBlocks(m, events[m.id] ?? []) {
+            bgPerRequest.append(entry.bg)
+            for (anchor, block) in entry.blocks {
                 blocksAfter[byId[anchor] == nil ? m.id : anchor, default: []].append(block)
             }
         }
+        for k in blockCache.keys where byId[k] == nil { blockCache[k] = nil }
         var out: [ChatItem] = []
         var lastHuman: Int?
         for m in messages {
@@ -648,7 +726,8 @@ final class RoomModel {
         // 서브에이전트가 한 일은 .agent 안으로 옮겨져 있어, 블록 최상위 조각의 plan 호출이 곧 주 에이전트의 것이다
         var plans: [Int: [PlanItem]] = [:]
         var lastBlock: [Int: String] = [:]
-        for case .claude(let rid, _, _, let parts, _, _) as ChatItem in out {
+        for item in out {
+            guard case .claude(let rid, _, _, let parts, _, _) = item else { continue }
             let calls = parts.compactMap { p -> (name: String, input: JSON)? in if case .tool(_, _, let name, let input) = p { (name, input) } else { nil } }
             if let p = PlanList.latest(calls) { plans[rid] = p }
         }
@@ -676,12 +755,15 @@ final class RoomModel {
         let model = events.filter { $0.parent == nil }.compactMap(\.model).first
         let run = events.flatMap(\.run)
         let running = req.status == "running"
+        // 첫 답이 끝났고 백그라운드만 도는 중이면 진행 줄·live 묶음 없이 끝난 답처럼 둔다(답 끝남은 이벤트가 아니라 answeredAt 에만 남는다)
+        let working = running && req.answeredAt == nil
         let secs = RunProgress.thinkingSeconds(run)
         let finished = RunProgress.finishedToolIds(run)
 
         // 블록: 요청 아래(0번) + 끼워 넣은 요청이 들어갈 때마다 그 말풍선 아래 + 답이 끝난 뒤 백그라운드 작업이 끝날 때마다 같은 말풍선 아래(공지 줄이 맨 위)
         var anchors = [req.id]
-        var since = [req.createdAt]
+        // 지난 시간은 실행이 시작된(첫 이벤트가 온) 시각부터. 요청을 보낸 시각부터 재면 대기 시간이 들어간다
+        var since = [events.first?.at ?? (working ? runStartFallback(req.id) : req.createdAt)]
         var notices: [ClaudePart?] = [nil]
         var injected: Set<Int> = []
         var segOf: [Int] = []
@@ -720,15 +802,19 @@ final class RoomModel {
             }
         }
 
+        var partsAt = anchors.indices.map { k -> [ClaudePart] in
+            var parts = render(grouped.top.filter { $0.seg == k })
+            if let n = notices[k] { parts.insert(n, at: 0) }
+            return parts
+        }
+        // 끝난 답에는, 이 답에서 outputs 에 쓴 시각화 파일 중 어느 블록의 글에도 `@outputs/…` 줄로 안 적은 것을 카드로 붙인다
+        if !working { partsAt[partsAt.count - 1] += Self.writtenVisuals(events.flatMap(\.parts), shown: partsAt.flatMap { $0 }, requestId: req.id) }
         var out: [(anchor: Int, item: ChatItem)] = []
         for k in anchors.indices {
             let last = k == anchors.count - 1
-            var parts = render(grouped.top.filter { $0.seg == k })
-            if let n = notices[k] { parts.insert(n, at: 0) }
-            // 끝난 답에는, 이 답에서 outputs 에 쓴 시각화 파일 중 글에 `@outputs/…` 줄로 안 적은 것을 카드로 붙인다
-            if last && !running { parts += Self.writtenVisuals(events.flatMap(\.parts), shown: parts, requestId: req.id) }
+            let parts = partsAt[k]
             var progress: ProgressLine?
-            if last && running {
+            if last && working {
                 let step = RunProgress.step(events.indices.filter { segOf[$0] == k }.flatMap { events[$0].run })
                 progress = ProgressLine(label: step.label, detail: step.detail, since: since[k])
             }
@@ -737,6 +823,13 @@ final class RoomModel {
             out.append((anchors[k], .claude(requestId: req.id, seg: k, model: model, parts: parts, cards: segCards, progress: progress)))
         }
         return out
+    }
+
+    private func runStartFallback(_ id: Int) -> Double {
+        if let t = runStartSeen[id] { return t }
+        let t = Date().timeIntervalSince1970 * 1000
+        runStartSeen[id] = t
+        return t
     }
 
     /// 도구 줄 중 Write 로 outputs 에 쓴 시각화 파일(중복·이미 카드로 그린 것 제외)

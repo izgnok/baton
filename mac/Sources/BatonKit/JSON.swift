@@ -26,6 +26,21 @@ public enum JSON: Codable, Equatable, Sendable {
         }
     }
 
+    /// 줄·본문 해석용. Decodable 은 객체 노드마다 try? 실패 오류를 여러 개 만들어 느려서, JSONSerialization 결과를 바꿔 쓴다(같은 값)
+    public init(parsing data: Data) throws {
+        self = JSON(foundation: try JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed]))
+    }
+
+    init(foundation o: Any) {
+        switch o {
+        case let s as String: self = .string(s)
+        case let n as NSNumber: self = CFGetTypeID(n) == CFBooleanGetTypeID() ? .bool(n.boolValue) : .number(n.doubleValue)
+        case let a as [Any]: self = .array(a.map(JSON.init(foundation:)))
+        case let d as [String: Any]: self = .object(d.mapValues(JSON.init(foundation:)))
+        default: self = .null
+        }
+    }
+
     public subscript(key: String) -> JSON? {
         if case .object(let o) = self { return o[key] }
         return nil

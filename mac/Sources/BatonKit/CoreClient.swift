@@ -141,7 +141,7 @@ public final class CoreClient: @unchecked Sendable {
     }
 
     private func handle(_ line: Data) {
-        guard let m = try? JSONDecoder().decode(JSON.self, from: line), m["id"] != nil || m["event"] != nil else {
+        guard let m = try? JSON(parsing: line), m["id"] != nil || m["event"] != nil else {
             log.append(Data("무시한 줄: \(String(decoding: line.prefix(200), as: UTF8.self))\n".utf8))
             return
         }

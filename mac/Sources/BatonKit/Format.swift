@@ -59,6 +59,11 @@ public enum Format {
         "UPDATE_PULL_FAILED": "새 버전을 받지 못했어요",
         "UPDATE_INSTALL_FAILED": "패키지 설치에 실패했어요",
         "UPDATE_BUILD_FAILED": "앱을 빌드하지 못했어요. 지금 버전을 그대로 써요(로그 ~/.baton/core.log)",
+        "TOO_MANY_ATTEMPTS": "로그인을 너무 많이 시도했어요. 5분 뒤 다시 해 주세요",
+        "LOGIN_TIMEOUT": "로그인 시간이 지났어요(5분). 다시 눌러 주세요",
+        "CLAUDE_LOGIN_CANCELED": "로그인을 취소했어요",
+        "TRANSCRIPT_TOO_BIG": "대화가 너무 커서 올리지 못했어요",
+        "BAD_PATH": "파일 경로가 올바르지 않아요",
     ]
 
     /// 화면 동작 실패 코드 → 문구
@@ -68,7 +73,11 @@ public enum Format {
 
     private static let failTexts: [String: String] = [
         "OFFLINE": "보낸 사람이 오프라인이라 보류했어요",
-        "LEFT": "보낸 사람이 방을 나가 보류했어요",
+        "LEFT": "보낸 사람이 방을 나갔어요",
+        "INVALID_INPUT": "실행 결과 형식이 맞지 않아 저장하지 못했어요",
+        "BAD_PATH": "실행 결과의 파일 경로가 올바르지 않아 저장하지 못했어요",
+        "TRANSCRIPT_TOO_BIG": "대화가 너무 커서 결과를 올리지 못했어요",
+        "FILE_TOO_LARGE": "공유 파일이 너무 커서(2GB 까지) 올리지 못해 실행하지 않았어요",
         "TIMEOUT": "응답이 없어 멈췄어요",
         "VERSION_MISMATCH": "다른 실행과 겹쳐 멈췄어요",
         "SERVER_RESTART": "서버가 다시 시작돼 멈췄어요",

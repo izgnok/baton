@@ -121,6 +121,27 @@ final class AppModel {
     @ObservationIgnored let approvalPresenter = ApprovalPresenter()
     /// 지금 열린 방 화면(캡처가 화면 조작을 넘긴다)
     @ObservationIgnored weak var currentRoom: RoomModel?
+    /// 최근에 연 방 모델(최근 순, 최대 roomCacheLimit). 다시 들어가면 기억한 채팅을 바로 보여 주고 뒤에서 최신으로 맞춘다
+    @ObservationIgnored private var roomModels: [RoomModel] = []
+    private static let roomCacheLimit = 6
+
+    /// 방 화면이 쓸 모델: 기억한 게 있으면 그것(탭만 바꿈), 없으면 새로 만들어 기억한다
+    func roomModel(_ id: Int, tab: String) -> RoomModel {
+        if let i = roomModels.firstIndex(where: { $0.roomId == id }) {
+            let m = roomModels.remove(at: i)
+            m.tab = tab
+            m.stick = true // 화면이 맨 위에서 시작하는 순간 이전 기록을 더 부르지 않게(맨 아래로 갈 것)
+            roomModels.insert(m, at: 0)
+            return m
+        }
+        let m = RoomModel(roomId: id, app: self, tab: tab)
+        roomModels.insert(m, at: 0)
+        if roomModels.count > Self.roomCacheLimit { roomModels.removeLast() }
+        return m
+    }
+
+    /// 나간·삭제된 방은 기억에서 지운다
+    func forgetRoom(_ id: Int) { roomModels.removeAll { $0.roomId == id } }
 
     static let defaultHome = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".baton")
 
@@ -331,6 +352,7 @@ final class AppModel {
                 // 열린 방에는 바로 넘긴다. 개수 변화(onChange)로 넘기면 꺼낼 때마다 0 으로 돌아가 1→0→1 이 같은 값으로 보여
                 // 알림(예: 실행 끝남)이 다음 알림이 올 때까지 묶여 있었다
                 if let room = currentRoom, room.roomId == roomId { room.ingest([e]) }
+                else if let room = roomModels.first(where: { $0.roomId == roomId }) { room.ingest([e]) } // 기억한 방도 계속 맞춰 둔다
                 else {
                     roomEvents[roomId, default: []].append(e)
                     if roomEvents[roomId, default: []].count > 500 { roomEvents[roomId]?.removeFirst(100) } // 안 열린 방의 알림이 쌓이지 않게
@@ -341,6 +363,7 @@ final class AppModel {
                 if let id = p["state"]?["room"]?["id"]?.int, let name = p["state"]?["room"]?["name"]?.string { roomNames[id] = name }
                 roomsVersion += 1
             } else if type == "room.delete" || type == "rooms.changed" || type == "places.changed" {
+                if type == "room.delete", let roomId, currentRoom?.roomId != roomId { forgetRoom(roomId) }
                 roomsVersion += 1
             } else if type == "local.worktreesKept" {
                 let kept = (p["kept"]?.array ?? []).map { PanelText.Kept(name: $0["name"]?.string ?? "", reason: $0["reason"]?.string ?? "") }
