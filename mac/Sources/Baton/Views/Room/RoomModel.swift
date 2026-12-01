@@ -166,6 +166,46 @@ enum ChatItem: Identifiable, Equatable {
     }
 }
 
+/// 채팅 목록(LazyVStack)의 한 줄. Claude 답 한 덩어리는 머리줄·조각(묶음)·진행 줄·코드 카드로 나눠 넣는다.
+/// 답이 한 줄이면 높이가 수만 px 가 되어 목록이 맨 아래 위치를 잘못 짐작한다(빈 화면·맨 아래로 안 감)
+struct ChatRow: Identifiable, Equatable {
+    enum Kind: Equatable {
+        /// 사람 말풍선·요청·안내 줄은 그대로 한 줄
+        case item(ChatItem)
+        case claudeHead(model: String?)
+        case claudePart(ClaudePart)
+        /// 이어진 도구·생각 줄 묶음. live 면 진행 중 표시
+        case claudeSteps([ClaudePart], live: Bool)
+        case claudeProgress(ProgressLine)
+        case claudeCard(CodeResult)
+    }
+    let id: String
+    let kind: Kind
+    /// 위 줄과의 간격
+    let gap: CGFloat
+
+    /// Claude 답 덩어리를 줄로 편다(빈 묶음·숨긴 도구는 뺀다)
+    static func rows(_ item: ChatItem, gap: CGFloat) -> [ChatRow] {
+        guard case .claude(_, _, let model, let parts, let cards, let progress) = item else { return [ChatRow(id: item.id, kind: .item(item), gap: gap)] }
+        var out: [ChatRow] = []
+        if !parts.isEmpty || progress != nil {
+            out.append(ChatRow(id: "\(item.id):h", kind: .claudeHead(model: model), gap: gap))
+            let shown = parts.filter { if case .tool(_, _, let name, _) = $0 { !ToolText.isHidden(name) } else { true } }
+            let chunks = StepGroups.chunks(shown.map { p in if case .tool = p { true } else if case .thinking = p { true } else { false } })
+            for (i, c) in chunks.enumerated() {
+                switch c {
+                case .single(let k): out.append(ChatRow(id: "\(item.id):\(shown[k].id)", kind: .claudePart(shown[k]), gap: 8))
+                case .steps(let r):
+                    out.append(ChatRow(id: "\(item.id):g\(shown[r.lowerBound].id)", kind: .claudeSteps(Array(shown[r]), live: progress != nil && i == chunks.count - 1), gap: 8))
+                }
+            }
+            if let progress { out.append(ChatRow(id: "\(item.id):p", kind: .claudeProgress(progress), gap: 8)) }
+        }
+        for card in cards { out.append(ChatRow(id: "\(item.id):card:\(card.id)", kind: .claudeCard(card), gap: out.isEmpty ? gap : 8)) }
+        return out
+    }
+}
+
 struct ScrollRequest: Equatable {
     enum Kind { case top, codeCard }
     var kind: Kind
@@ -192,6 +232,8 @@ final class RoomModel {
     var tab: String
     var loaded = false
     private(set) var items: [ChatItem] = []
+    /// 목록에 그리는 줄(items 를 편 것)
+    private(set) var rows: [ChatRow] = []
     /// items 가 바뀔 때마다 올라간다(채팅이 맨 아래로 갈지 정한다)
     private(set) var version = 0
     var stick = false
@@ -257,9 +299,9 @@ final class RoomModel {
     }
     /// 승인 대기는 방이 열리기 전에 온 알림도 놓치지 않게 AppModel 이 받아 둔다
     var approvals: [Int: ApprovalWait] { app.roomApprovals[roomId] ?? [:] }
-    /// 코드 카드가 들어 있는 첫 Claude 항목의 id
+    /// 첫 코드 카드 줄의 id
     var firstCardItemID: String? {
-        items.first { if case .claude(_, _, _, _, let cards, _) = $0 { !cards.isEmpty } else { false } }?.id
+        rows.first { if case .claudeCard = $0.kind { true } else { false } }?.id
     }
     var cardKeys: [String] {
         items.flatMap { item -> [String] in
@@ -598,6 +640,15 @@ final class RoomModel {
             }
         }
         items = out
+        // 같은 사람이 이어 보낸 메시지는 간격 4, 그 밖은 12(맨 위는 0)
+        rows = out.enumerated().flatMap { i, item -> [ChatRow] in
+            let gap: CGFloat = switch item {
+            case _ where i == 0: 0
+            case .human(_, let c), .request(_, let c, _): c ? 4 : 12
+            case .claude, .notice: 12
+            }
+            return ChatRow.rows(item, gap: gap)
+        }
         let bg = BackgroundTasks.visible(perRequest: bgPerRequest)
         if bg != background { background = bg }
         if follow { version += 1 }

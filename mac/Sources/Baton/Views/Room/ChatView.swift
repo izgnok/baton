@@ -28,10 +28,10 @@ struct ChatView: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     topRow.id("top")
-                    ForEach(Array(model.items.enumerated()), id: \.element.id) { i, item in
-                        ChatItemView(item: item, model: model)
-                            .padding(.top, i == 0 ? 0 : gap(item))
-                            .id(item.id)
+                    ForEach(model.rows) { row in
+                        ChatItemView(row: row, model: model)
+                            .padding(.top, isItem(row) ? row.gap : 0)
+                            .id(row.id)
                     }
                     Color.clear.frame(height: 20).id("bottom")
                         .background(GeometryReader { g in Color.clear.preference(key: BottomKey.self, value: g.frame(in: .named("chat")).minY) })
@@ -107,12 +107,9 @@ struct ChatView: View {
         .onAppear { if !model.stick { Task { await model.loadOlder() } } }
     }
 
-    /// 같은 사람이 이어 보낸 메시지는 간격 4, 그 밖은 12
-    private func gap(_ item: ChatItem) -> CGFloat {
-        switch item {
-        case .human(_, let c), .request(_, let c, _): c ? 4 : 12
-        case .claude, .notice: 12
-        }
+    /// Claude 줄은 간격을 안에서 준다(세로줄이 끊기지 않게)
+    private func isItem(_ row: ChatRow) -> Bool {
+        if case .item = row.kind { true } else { false }
     }
 
     /// 채팅 칸 위에서 휠을 위로 굴리면 읽는 중으로 본다(사이드바·오른쪽 패널의 휠은 무시)
@@ -127,9 +124,12 @@ struct ChatView: View {
         }
     }
 
+    /// 지연 목록은 아직 안 만든 줄의 높이를 짐작으로 두므로, 한 번 내려간 뒤 실제 높이가 잡히면 한 번 더 맞춘다
     private func scrollToBottom(_ proxy: ScrollViewProxy) {
         Task {
             try? await Task.sleep(for: .milliseconds(50)) // 새 내용의 높이가 잡힌 뒤
+            proxy.scrollTo("bottom", anchor: .bottom)
+            try? await Task.sleep(for: .milliseconds(150))
             proxy.scrollTo("bottom", anchor: .bottom)
         }
     }

@@ -29,8 +29,9 @@ extension EnvironmentValues {
 // MARK: 항목
 
 struct ChatItemView: View {
-    let item: ChatItem
+    let row: ChatRow
     let model: RoomModel
+    @Environment(\.chatWidth) private var chatWidth
 
     var body: some View {
         content
@@ -43,13 +44,47 @@ struct ChatItemView: View {
     }
 
     @ViewBuilder private var content: some View {
+        switch row.kind {
+        case .item(let item): itemView(item)
+        case .claudeHead(let modelName):
+            claudeLine(top: 0) {
+                HStack(spacing: 6) {
+                    Text("CLAUDE").font(Fonts.font(12, .semibold)).tracking(0.7).foregroundStyle(Theme.primary)
+                    if let label = modelName.map(Format.modelLabel), !label.isEmpty {
+                        Text("· \(label)").typo(.caption).foregroundStyle(Theme.sub)
+                    }
+                }
+            }
+        case .claudePart(let part): claudeLine { ClaudePartView(model: model, part: part) }
+        case .claudeSteps(let parts, let live): claudeLine { StepGroupView(model: model, parts: parts, live: live) }
+        case .claudeProgress(let line): claudeLine { ProgressLineView(line: line) }
+        case .claudeCard(let card):
+            CodeCardView(model: model, card: card)
+                .padding(.top, row.gap)
+                .frame(maxWidth: chatWidth * 0.88, alignment: .leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    /// Claude 답 한 줄: 왼쪽 세로줄은 위 간격까지 덮어 이어져 보이게 한다
+    private func claudeLine<C: View>(top: CGFloat? = nil, @ViewBuilder _ c: () -> C) -> some View {
+        c()
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.top, top ?? row.gap)
+            .padding(.leading, 14)
+            .overlay(alignment: .leading) { Rectangle().fill(Theme.primary).frame(width: 2) }
+            .padding(.top, top == nil ? 0 : row.gap)
+            .frame(maxWidth: chatWidth * 0.88, alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    @ViewBuilder private func itemView(_ item: ChatItem) -> some View {
         switch item {
         case .human(let m, let continuing):
             HumanMessageView(model: model, m: m, continuing: continuing, meta: nil)
         case .request(let m, let continuing, let meta):
             HumanMessageView(model: model, m: m, continuing: continuing, meta: meta)
-        case .claude(_, _, let modelName, let parts, let cards, let progress):
-            ClaudeGroupView(model: model, modelName: modelName, parts: parts, cards: cards, progress: progress)
+        case .claude: EmptyView() // 줄로 펴서 그린다(ChatRow.rows)
         case .notice(let m):
             Text(m.body).typo(.caption).foregroundStyle(Theme.sub)
                 .lineLimit(1).truncationMode(.tail).help(m.body)
@@ -203,37 +238,6 @@ struct StatusBadge: View {
 
 // MARK: Claude 답
 
-struct ClaudeGroupView: View {
-    let model: RoomModel
-    let modelName: String?
-    let parts: [ClaudePart]
-    let cards: [CodeResult]
-    let progress: ProgressLine?
-    @Environment(\.chatWidth) private var chatWidth
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            if !parts.isEmpty || progress != nil {
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack(spacing: 6) {
-                        Text("CLAUDE").font(Fonts.font(12, .semibold)).tracking(0.7).foregroundStyle(Theme.primary)
-                        if let label = modelName.map(Format.modelLabel), !label.isEmpty {
-                            Text("· \(label)").typo(.caption).foregroundStyle(Theme.sub)
-                        }
-                    }
-                    StepChunksView(model: model, parts: parts, live: progress != nil)
-                    if let progress { ProgressLineView(line: progress) }
-                }
-                .padding(.leading, 14)
-                .overlay(alignment: .leading) { Rectangle().fill(Theme.primary).frame(width: 2) }
-            }
-            ForEach(cards) { card in CodeCardView(model: model, card: card) }
-        }
-        .frame(maxWidth: chatWidth * 0.88, alignment: .leading)
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-}
-
 /// Claude 답 안의 조각 하나(서브에이전트 카드 안에서도 같은 걸 쓴다)
 struct ClaudePartView: View {
     let model: RoomModel
@@ -254,34 +258,6 @@ struct ClaudePartView: View {
                 Text(text).lineLimit(2).truncationMode(.middle).help(text)
             }
             .typo(.caption).foregroundStyle(warn ? Theme.warnText : Theme.sub)
-        }
-    }
-}
-
-/// 답 조각들. 도구·생각 줄이 2개 이상 이어지면 접히는 묶음으로(B6)
-struct StepChunksView: View {
-    let model: RoomModel
-    let parts: [ClaudePart]
-    /// 답이 아직 진행 중(마지막 묶음은 펼쳐 두고 움직이는 점을 보인다)
-    let live: Bool
-
-    var body: some View {
-        let shown = parts.filter { if case .tool(_, _, let name, _) = $0 { !ToolText.isHidden(name) } else { true } }
-        let chunks = StepGroups.chunks(shown.map(Self.isStep))
-        ForEach(Array(chunks.enumerated()), id: \.offset) { i, c in
-            switch c {
-            case .single(let k): ClaudePartView(model: model, part: shown[k])
-            case .steps(let r):
-                StepGroupView(model: model, parts: Array(shown[r]), live: live && i == chunks.count - 1)
-                    .id(shown[r.lowerBound].id)
-            }
-        }
-    }
-
-    private static func isStep(_ p: ClaudePart) -> Bool {
-        switch p {
-        case .tool, .thinking: true
-        default: false
         }
     }
 }
