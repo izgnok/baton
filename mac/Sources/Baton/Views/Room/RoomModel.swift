@@ -60,6 +60,11 @@ struct ParsedEvent: Equatable, Sendable {
 
     init?(id: Int, body: String, at: Double) {
         guard let ev = try? JSON(parsing: Data(body.utf8)) else { return nil }
+        self.init(id: id, event: ev, at: at)
+    }
+
+    /// 이미 해석한 stream-json 이벤트(사이드 채팅은 코어가 객체로 넘긴다)
+    init?(id: Int, event ev: JSON, at: Double) {
         self.at = at
         parent = ev["parent_tool_use_id"]?.string
         run = RunEvent.parse(ev, id: id, at: at)
@@ -269,6 +274,8 @@ final class RoomModel {
     /// [중단]을 눌러 응답을 기다리는 작업 id("멈추는 중…")
     private(set) var stopping: Set<String> = []
     var tab: String
+    /// 사이드 채팅 칸을 열기 전의 탭(칸 위 ✕ 로 돌아간다)
+    @ObservationIgnored private var previousTab = "repos"
     var loaded = false
     private(set) var items: [ChatItem] = []
     /// 목록에 그리는 줄(items 를 편 것)
@@ -292,6 +299,8 @@ final class RoomModel {
     var scrollRequest: ScrollRequest?
     /// 공유 파일 경로 목록(공유 파일 탭)
     var shared: [String]?
+    /// 이 모델을 그리고 있는 방 화면 수(AppModel.currentRoom 을 비울지 정한다)
+    @ObservationIgnored var shownViews = 0
     /// 내가 나가거나 지운 방의 삭제 알림은 따로 안내하지 않는다
     @ObservationIgnored var leaving = false
 
@@ -567,6 +576,50 @@ final class RoomModel {
         var a = extra
         a["roomId"] = .number(Double(roomId))
         return try await app.call(name, .object(a), timeout: timeout, toast: toast)
+    }
+
+    // MARK: 사이드 채팅
+
+    /// 이 방의 사이드 채팅(앱이 켜져 있는 동안 AppModel 이 방 id 로 들고 있다)
+    var side: SideChatModel? { app.sideChats[roomId] }
+
+    /// 고른 글로 새 사이드 채팅을 열고(앞 것은 버림) 오른쪽 칸을 그 탭으로 바꾼다
+    func openSideChat(quote: String) {
+        app.sideChats[roomId]?.discard()
+        let s = SideChatModel(roomId: roomId, quote: quote, app: app)
+        app.sideChats[roomId] = s
+        if tab != "side" { previousTab = tab }
+        tab = "side"
+        s.focus()
+    }
+
+    /// 칸 위 ✕: 열기 전 탭으로 돌아간다. 사이드 채팅은 남긴다(탭으로 다시 연다)
+    func closeSidePanel() { tab = previousTab == "side" ? "repos" : previousTab }
+
+    /// 사이드 답 조각: 방 답(claudeBlocks)과 같은 서브에이전트 묶기·생각 시간 규칙(구간·공지·시각화 붙이기 없음)
+    nonisolated static func sideParts(_ events: [ParsedEvent], running: Bool) -> [ClaudePart] {
+        let run = events.flatMap(\.run)
+        let secs = RunProgress.thinkingSeconds(run)
+        let finished = RunProgress.finishedToolIds(run)
+        let entries = events.flatMap { e in e.parts.map { (part: $0, parent: e.parent) } }
+        let agentIds = Set(entries.compactMap { e -> String? in
+            if case .tool(_, let id, let name, _) = e.part, RunProgress.isAgentTool(name) { id } else { nil }
+        })
+        let grouped = RunProgress.groupByParent(entries, parent: { $0.parent }, parents: agentIds)
+        func render(_ list: [(part: ClaudePart, parent: String?)]) -> [ClaudePart] {
+            list.map { entry in
+                switch entry.part {
+                case .tool(let key, let id, let name, let input) where RunProgress.isAgentTool(name):
+                    return .agent(key: key, title: RunProgress.agentTitle(input), running: running && !finished.contains(id),
+                                  parts: render(grouped.children[id] ?? []))
+                case .thinking(let key, let text, _):
+                    return .thinking(key: key, text: text, seconds: secs[key])
+                default:
+                    return entry.part
+                }
+            }
+        }
+        return render(grouped.top)
     }
 
     // MARK: 보내기·내 모델 선택

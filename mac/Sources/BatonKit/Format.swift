@@ -83,6 +83,8 @@ public enum Format {
         "SERVER_RESTART": "서버가 다시 시작돼 멈췄어요",
         "APPLY_FAILED": "결과를 저장하지 못했어요",
         "USAGE_LIMIT": "Claude 사용량 한도에 걸렸어요",
+        "TRANSCRIPT_FAILED": "방 대화를 받지 못했어요",
+        "BUSY": "아직 답하는 중이에요",
         "CLAUDE_NOT_FOUND": "이 컴퓨터에서 claude를 찾지 못했어요",
         "CLAUDE_KILLED": "실행이 중단됐어요",
         "NO_RESULT": "Claude 실행 중 오류가 났어요",

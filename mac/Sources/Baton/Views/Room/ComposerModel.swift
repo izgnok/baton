@@ -164,6 +164,12 @@ final class ComposerModel {
         update()
     }
 
+    /// 고른 답 글을 입력창 끝에 `>` 인용으로 넣는다. [사람] 모드면 [Claude] 로 바꾸고 포커스를 준다. 보내지는 않는다
+    func quote(_ selected: String) {
+        setText(QuoteText.insert(selected, into: text).text)
+        if mode == .human { setMode(.claude) } else { focusSerial += 1 }
+    }
+
     func invalidateShared() { sharedPaths = nil }
 
     func blurred() {

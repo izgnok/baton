@@ -5,6 +5,8 @@ struct MarkdownView: View {
     let blocks: [MarkdownBlock]
     /// 미리보기 창처럼 방 모델이 없으면 @outputs 한 줄도 글로 그린다
     @Environment(RoomModel.self) private var room: RoomModel?
+    @Environment(\.textPickable) private var pickable
+    @Environment(\.openURL) private var openURL
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -22,26 +24,30 @@ struct MarkdownView: View {
     private func blockView(_ block: MarkdownBlock) -> some View {
         switch block {
         case .heading(let level, let text):
-            Text(MarkdownStyle.apply(SharedMention.linked(text), size: 15, weight: level <= 2 ? .bold : .semibold, color: Theme.text, sizeOverride: level == 1 ? 17 : 15))
-                .lineSpacing(4)
+            if let room, pickable {
+                pickText(room, MarkdownStyle.ns(SharedMention.linked(text), size: 15, weight: level <= 2 ? .bold : .semibold, color: Theme.text, sizeOverride: level == 1 ? 17 : 15, lineSpacing: 4))
+            } else {
+                Text(MarkdownStyle.apply(SharedMention.linked(text), size: 15, weight: level <= 2 ? .bold : .semibold, color: Theme.text, sizeOverride: level == 1 ? 17 : 15))
+                    .lineSpacing(4)
+            }
         case .paragraph(let text):
             if let room, let v = VisualLine.match(String(text.characters)) {
                 VisualCard(room: room, path: v.path, kind: v.kind)
             } else {
-                Text(MarkdownStyle.apply(SharedMention.linked(text), size: 15, weight: .regular, color: Theme.text)).lineSpacing(5)
+                body(text, color: Theme.text)
             }
         case .listItem(let ordered, let index, let depth, let text):
             HStack(alignment: .firstTextBaseline, spacing: 4) {
                 Text(ordered ? "\(index)." : (depth == 0 ? "•" : "◦"))
                     .font(Fonts.font(15, .regular)).foregroundStyle(Theme.sub)
                     .frame(width: 24, alignment: .trailing)
-                Text(MarkdownStyle.apply(SharedMention.linked(text), size: 15, weight: .regular, color: Theme.text)).lineSpacing(5)
+                body(text, color: Theme.text)
             }
             .padding(.leading, CGFloat(depth) * 24)
         case .quote(let text):
             HStack(alignment: .top, spacing: 12) {
                 Rectangle().fill(Theme.line).frame(width: 3)
-                Text(MarkdownStyle.apply(SharedMention.linked(text), size: 15, weight: .regular, color: Theme.sub)).lineSpacing(5)
+                body(text, color: Theme.sub)
             }
             .fixedSize(horizontal: false, vertical: true)
         case .code(_, let text):
@@ -50,6 +56,26 @@ struct MarkdownView: View {
             tableView(header: header, rows: rows)
         case .rule:
             Rectangle().fill(Theme.line).frame(height: 1).padding(.vertical, 4)
+        }
+    }
+
+    /// 본문 글(문단·목록 항목·인용문): 방 답이면 고를 수 있는 문단, 아니면 SwiftUI Text
+    @ViewBuilder
+    private func body(_ text: AttributedString, color: Color) -> some View {
+        if let room, pickable {
+            pickText(room, MarkdownStyle.ns(SharedMention.linked(text), size: 15, weight: .regular, color: color, lineSpacing: 5))
+        } else {
+            Text(MarkdownStyle.apply(SharedMention.linked(text), size: 15, weight: .regular, color: color)).lineSpacing(5)
+        }
+    }
+
+    /// [인용] = 입력창 끝에 `>` 인용, [사이드 채팅에서 질문] = 오른쪽 칸 사이드 채팅
+    private func pickText(_ room: RoomModel, _ text: NSAttributedString) -> some View {
+        SelectableText(text: text, onOpen: { openURL($0) }) { kind, picked in
+            switch kind {
+            case .quote: room.composer.quote(picked)
+            case .side: room.openSideChat(quote: picked)
+            }
         }
     }
 

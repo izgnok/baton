@@ -389,6 +389,9 @@ export async function startCapture(outDir) {
     await shoot(scene('05-shared-md', 'room', at('shared', { preview: 'outputs/정리.md' })));
     await shoot(scene('06-shared-html', 'room', at('shared', { preview: 'inputs/report.html' })));
     await shoot(scene('07-members', 'room', at('members')));
+    // 답 글 고르기 메뉴, 오른쪽 칸 사이드 채팅
+    await shoot(scene('11-pick-menu', 'room', at('repos', { pick: true }), { pickMenu: true }));
+    await shoot(scene('12-side-chat', 'room', at('side'), { sideChat: true }));
 
     // 자동완성 팝업: / 로 명령·스킬, @ 로 멤버·파일
     await shoot(scene('09-autocomplete', 'room', at('repos'), { composer: '/' }));

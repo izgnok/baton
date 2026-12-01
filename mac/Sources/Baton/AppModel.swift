@@ -141,7 +141,13 @@ final class AppModel {
     }
 
     /// 나간·삭제된 방은 기억에서 지운다
-    func forgetRoom(_ id: Int) { roomModels.removeAll { $0.roomId == id } }
+    func forgetRoom(_ id: Int) {
+        roomModels.removeAll { $0.roomId == id }
+        sideChats.removeValue(forKey: id)?.discard()
+    }
+
+    /// 방마다 사이드 채팅 하나(앱이 켜져 있는 동안만, 방 모델 기억과 따로)
+    var sideChats: [Int: SideChatModel] = [:]
 
     static let defaultHome = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".baton")
 
@@ -369,6 +375,10 @@ final class AppModel {
                 let kept = (p["kept"]?.array ?? []).map { PanelText.Kept(name: $0["name"]?.string ?? "", reason: $0["reason"]?.string ?? "") }
                 toast(PanelText.keptWorktreesNote(kept))
             }
+        case "side:event", "side:done":
+            // 지금 사이드 채팅의 것만(새로 연 뒤 늦게 온 앞 사이드 채팅 알림은 버린다)
+            guard let rid = p["roomId"]?.int, let s = sideChats[rid], s.sideId == p["sideId"]?.string else { break }
+            if e.name == "side:event" { s.ingest(p["event"] ?? .null) } else { s.finish(ok: p["ok"]?.bool == true, error: p["error"]?.string) }
         case "approval:ask":
             guard let r = ApprovalRequest(p) else { break }
             approvals.append(r)

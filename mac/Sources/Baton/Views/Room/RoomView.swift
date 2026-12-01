@@ -44,13 +44,18 @@ struct RoomView: View {
                     if let id = room["id"]?.int { app.openRoom(id) }
                 })
         }
-        .task {
+        .onAppear {
+            model.shownViews += 1
             app.currentRoom = model
+        }
+        .task {
             await model.start()
             if let p = initialPreview { model.openPreview(p) }
         }
         .onDisappear {
-            if app.currentRoom === model { app.currentRoom = nil }
+            // 같은 방을 다른 탭으로 다시 열면 새 화면이 먼저 나타난 뒤 옛 화면이 사라진다(같은 모델) — 남은 화면이 없을 때만 비운다
+            model.shownViews -= 1
+            if model.shownViews == 0, app.currentRoom === model { app.currentRoom = nil }
             PreviewWindows.shared.close(room: model) // 방을 나가면 그 방의 미리보기 창도 닫는다
         }
         .onChange(of: app.connected) { old, new in
@@ -122,7 +127,7 @@ struct RoomView: View {
     private var panel: some View {
         VStack(spacing: 0) {
             HStack(spacing: 4) {
-                ForEach(Self.tabs, id: \.0) { key, label in
+                ForEach(Self.tabs + (model.side != nil ? [("side", "사이드 채팅")] : []), id: \.0) { key, label in
                     let on = model.tab == key
                     Button { model.tab = key } label: {
                         Text(key == "members" ? PanelText.peopleTabText(model.memberCount) : label).typo(on ? .uiStrong : .ui).foregroundStyle(on ? Theme.text : Theme.sub)
@@ -137,6 +142,7 @@ struct RoomView: View {
             .frame(maxWidth: .infinity)
             Rectangle().fill(Theme.line).frame(height: 1)
             switch model.tab {
+            case "side" where model.side != nil: SideChatPanel(model: model, side: model.side!)
             case "repos": ReposPanel(model: model)
             case "shared": SharedPanel(model: model)
             default: MembersPanel(model: model)

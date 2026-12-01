@@ -64,6 +64,8 @@ final class CaptureDriver {
             for _ in 0..<50 where !(app.roomsLoaded && app.claudeLoaded) { try? await Task.sleep(for: .milliseconds(100)) }
         case "room":
             await app.ensureUser()
+            PickTextView.closeAnyMenu()
+            if opts["tab"]?.string != "side" { app.sideChats = [:] } // 사이드 채팅 장면 뒤 다른 장면에 탭이 남지 않게
             app.screen = .room(id: opts["roomId"]?.int ?? 0, tab: opts["tab"]?.string ?? "repos", preview: opts["preview"]?.string)
             // 방 화면이 만들어져 불러오기를 마칠 때까지(최대 5초), 그 뒤 1.2초(미리보기는 +0.8초) 더 기다린다
             try? await Task.sleep(for: .milliseconds(100))
@@ -88,6 +90,19 @@ final class CaptureDriver {
         if let on = ui["pastedImage"]?.bool {
             for a in room.composer.attachments { room.composer.removeAttachment(a.id) }
             if on, let png = Self.samplePNG() { room.composer.addImage(png) }
+        }
+        if ui["sideChat"]?.bool == true {
+            room.openSideChat(quote: "원인은 heartbeat 응답의 running 값이 false 로 오는 경우입니다.\n서버가 30초 넘게 연결을 못 받으면 그 실행을 실패 처리합니다.")
+            room.side?.capturePreset()
+            try? await Task.sleep(for: .milliseconds(300))
+        }
+        if ui["pickMenu"]?.bool == true {
+            // 화면에 보이는 마지막 답 문단의 앞부분을 골라 메뉴를 띄운다
+            if let tv = Self.views(PickTextView.self, in: NSApp.windows.first(where: { $0.isVisible && $0.sheetParent == nil && !($0 is NSPanel) })?.contentView ?? NSView()).last(where: { !$0.visibleRect.isEmpty && $0.string.count > 12 }) {
+                tv.setSelectedRange(NSRange(location: 0, length: min(24, (tv.string as NSString).length)))
+                tv.showMenuForSelection()
+                try? await Task.sleep(for: .milliseconds(300))
+            }
         }
         switch ui["scrollTo"]?.string {
         case "codeCard": room.scroll(.codeCard)
@@ -116,6 +131,7 @@ final class CaptureDriver {
         let main = try await render(view)
         var overlays: [NSWindow] = []
         if let sheet = window.attachedSheet { overlays.append(sheet) }
+        overlays += NSApp.windows.filter { $0.isVisible && String(describing: type(of: $0)).contains("Popover") } // 답 글 고르기 메뉴
         overlays += previews.windows.filter(\.isVisible)
         for w in overlays {
             guard let sv = w.contentView else { continue }
@@ -170,6 +186,10 @@ final class CaptureDriver {
             }
         }
         return rep
+    }
+
+    private static func views<T: NSView>(_ type: T.Type, in view: NSView) -> [T] {
+        ((view as? T).map { [$0] } ?? []) + view.subviews.flatMap { views(type, in: $0) }
     }
 
     private static func webViews(in view: NSView) -> [WKWebView] {
