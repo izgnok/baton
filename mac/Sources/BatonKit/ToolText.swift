@@ -6,10 +6,10 @@ public enum ToolText {
         "Write": "파일 쓰기", "Edit": "파일 고치기", "MultiEdit": "파일 고치기", "Read": "파일 읽기",
         "Bash": "명령 실행", "Grep": "내용 찾기", "Glob": "파일 찾기",
         "WebFetch": "웹 페이지 읽기", "WebSearch": "웹 검색", "NotebookEdit": "노트북 고치기",
-        "Task": "하위 작업", "Agent": "하위 작업", "TodoWrite": "할 일 정리",
-        "ToolSearch": "도구 찾기", "AskUserQuestion": "선택 창", "SendMessage": "에이전트에 메시지 전송됨",
+        "Task": "서브에이전트", "Agent": "서브에이전트", "TodoWrite": "할 일 정리",
+        "ToolSearch": "도구 찾기", "AskUserQuestion": "Claude 질문", "SendMessage": "에이전트에 메시지 보내기",
         // Baton 방 도구(approveMcp.js)
-        "mcp__rooms__room_repos": "방 레포 보기", "mcp__rooms__local_repos": "내 맥 레포 찾기",
+        "mcp__rooms__room_repos": "방 레포 보기", "mcp__rooms__local_repos": "내 PC 레포 찾기",
         "mcp__rooms__room_set_repo": "레포 정하기", "mcp__rooms__room_remove_repo": "레포 빼기",
         "mcp__rooms__room_open_folder": "사본 폴더 열기", "mcp__rooms__room_relink": "원본 다시 잇기",
         "mcp__rooms__room_reclone": "사본 다시 받기", "mcp__rooms__git_read": "git 읽기",

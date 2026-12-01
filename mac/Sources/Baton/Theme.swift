@@ -49,6 +49,8 @@ enum Theme {
     /// 내 말 상자(두 모드 같은 진녹색)와 그 위 글자
     static let mine = Color(light: 0x2F6F5E, dark: 0x2F6F5E)
     static let onMine = Color(light: 0xF6F3EC, dark: 0xF0ECE2)
+    /// 내 말 상자 안에서 고른 글 바탕(상자보다 짙게 — 밝은 글자가 그대로 읽힌다)
+    static let mineSelection = Color(light: 0x1B4237, dark: 0x1B4237)
     /// 포인트 계열 옅은 바탕(안내 줄·선택 행·방장 배지). 설계 팔레트에 옅은 포인트가 없어 같은 계열로 정했다
     static let accentSoft = Color(light: 0xE3EBE1, dark: 0x26332D)
     static let accentText = Color(light: 0x2F6F5E, dark: 0x6FB59E)
@@ -59,6 +61,8 @@ enum Theme {
     static let warnText = Color(light: 0xB4532A, dark: 0xE08A5F)
     /// 경고 계열 옅은 바탕(경고 색 글자가 4.5:1 이상 남도록)
     static let warnSoft = Color(light: 0xFDF4ED, dark: 0x33261F)
+    /// 오류 계열 옅은 바탕
+    static let dangerSoft = Color(light: 0xFBEDE6, dark: 0x3A2820)
     /// 경고 색 줄 위 글자
     static let bannerWarnText = Color(light: 0xFFFDF8, dark: 0x1C1B19)
     /// [Claude/사람] 전환의 선택된 칸
@@ -81,29 +85,34 @@ extension Theme {
 /// 글자 5단계(2.1)
 enum Typo {
     case title, roomTitle, heading, body, ui, uiStrong, caption, captionStrong
+    /// 로그인 화면 브랜드 글자 "Baton" 하나만 세리프
+    case brand
+    /// 고정폭: 코드·명령·경로(code), 초대 코드(codeLarge)
+    case code, codeLarge
 
     var size: CGFloat {
         switch self {
-        case .title: 20
+        case .title, .brand: 20
         case .heading, .roomTitle: 16
         case .body: 15
         case .ui, .uiStrong: 13
-        case .caption, .captionStrong: 12
+        case .caption, .captionStrong, .code: 12
+        case .codeLarge: 24
         }
     }
 
     var weight: Fonts.Weight {
         switch self {
-        case .title: .bold
+        case .title, .brand, .codeLarge: .bold
         case .roomTitle, .heading, .uiStrong, .captionStrong: .semibold
-        case .body, .ui, .caption: .regular
+        case .body, .ui, .caption, .code: .regular
         }
     }
 
-    /// 제목만 세리프(화면 제목·방 제목). 본문은 Pretendard
     var font: Font {
         switch self {
-        case .title, .roomTitle: .system(size: size, weight: weight.system, design: .serif)
+        case .brand: .system(size: size, weight: weight.system, design: .serif)
+        case .code, .codeLarge: .system(size: size, weight: weight.system, design: .monospaced)
         default: Fonts.font(size, weight)
         }
     }
@@ -233,12 +242,12 @@ extension ButtonStyle where Self == TextButtonStyle {
 // MARK: 입력·카드
 
 extension View {
-    /// 폼 입력 32(2.2). 포커스면 강조 테두리
+    /// 폼 입력 32(2.2). 포커스가 없으면 선 1, 있으면 강조 2
     func inputBox(focused: Bool) -> some View {
         padding(.horizontal, 12)
             .frame(height: 32)
             .background(RoundedRectangle(cornerRadius: Theme.radius).fill(Theme.card))
-            .overlay(RoundedRectangle(cornerRadius: Theme.radius).strokeBorder(focused ? Theme.accent : .clear, lineWidth: 2))
+            .overlay(RoundedRectangle(cornerRadius: Theme.radius).strokeBorder(focused ? Theme.accent : Theme.line, lineWidth: focused ? 2 : 1))
     }
 
     /// 빈 입력칸 안내 글. AppKit 이 그리는 prompt 는 포커스 때 강조 색으로 나와 직접 그린다
@@ -248,10 +257,15 @@ extension View {
         }
     }
 
-    /// 카드: 안쪽 여백 16(본문 카드)
-    func card(_ fill: Color = Theme.card, padding: CGFloat = 16) -> some View {
-        self.padding(padding).background(RoundedRectangle(cornerRadius: Theme.radius).fill(fill))
+    /// 카드 바탕 + 선 테두리 상자(여백 없음): 남의 말·진행 표시·서브에이전트·도구 줄·diff 카드
+    func boxed(_ fill: Color = Theme.card) -> some View {
+        background(RoundedRectangle(cornerRadius: Theme.radius).fill(fill))
             .overlay(RoundedRectangle(cornerRadius: Theme.radius).strokeBorder(Theme.line, lineWidth: 1))
+    }
+
+    /// 카드: 안쪽 여백 16(본문 카드). 오른쪽 패널·채팅 안 줄 상자는 12
+    func card(_ fill: Color = Theme.card, padding: CGFloat = 16) -> some View {
+        self.padding(padding).boxed(fill)
     }
 }
 

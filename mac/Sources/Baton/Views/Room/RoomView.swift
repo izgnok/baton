@@ -89,6 +89,17 @@ struct RoomView: View {
                 .lineLimit(1).truncationMode(.tail).help(model.roomName)
                 .frame(minWidth: 120, idealWidth: 120, maxWidth: .infinity, alignment: .leading)
             Spacer(minLength: 8)
+            // 컨텍스트·사용량 막대는 폭 172, 간격 16으로 한 묶음
+            HStack(spacing: 16) {
+                contextBar
+                if showUsage { UsageBars(usage: app.usage, compact: true, onRefresh: { await app.refreshUsage() }) }
+            }
+            moreMenu
+        }
+    }
+
+    @ViewBuilder private var contextBar: some View {
+        Group {
             if let c = model.context {
                 let window = Format.contextWindow(c.model)
                 let fraction = Double(c.tokens) / Double(window)
@@ -96,26 +107,22 @@ struct RoomView: View {
                     Text(Format.contextLabel(tokens: c.tokens, model: c.model)).typo(.caption).foregroundStyle(Theme.text).lineLimit(1)
                     UsageBars.Bar(fraction: fraction, warn: fraction >= 0.8)
                 }
-                .frame(width: 150, alignment: .leading)
-                .help("방 참여자 모두 같은 대화를 이어 써서 같은 값이에요. 많이 차면 /compact 로 줄일 수 있어요")
+                .help("/compact로 줄일 수 있어요")
             } else {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(model.contextEmptyText).typo(.caption).foregroundStyle(Theme.sub).lineLimit(1)
                     UsageBars.Bar(fraction: 0, warn: false)
                 }
-                .frame(width: 150, alignment: .leading)
-                .help("Claude가 이 방에서 답하면 그때부터 컨텍스트 크기가 보여요")
             }
-            if showUsage { UsageBars(usage: app.usage, compact: true, onRefresh: { await app.refreshUsage() }) }
-            moreMenu
         }
+        .frame(width: 172, alignment: .leading)
     }
 
     private var moreMenu: some View {
         Menu {
             Button("이 대화로 새 방 만들기") { forkOpen = true }
         } label: {
-            Image(systemName: "ellipsis").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.sub)
+            Image(systemName: "ellipsis").font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.sub)
                 .frame(width: 24, height: 24).contentShape(Rectangle())
         }
         // borderlessButton 은 직접 그린 모양(크기·색)을 무시해 점 하나처럼 보인다 → 버튼 스타일로 그대로 그린다
@@ -134,17 +141,24 @@ struct RoomView: View {
             HStack(spacing: 4) {
                 ForEach(Self.tabs + (model.side != nil ? [("side", "사이드 채팅")] : []), id: \.0) { key, label in
                     let on = model.tab == key
-                    Button { model.tab = key } label: {
-                        Text(key == "members" ? PanelText.peopleTabText(model.memberCount) : label).typo(on ? .uiStrong : .ui).foregroundStyle(on ? Theme.text : Theme.sub)
-                            .padding(.horizontal, 12).frame(height: 43)
-                            .overlay(alignment: .bottom) { Rectangle().fill(on ? Theme.primary : .clear).frame(height: 2) }
-                            .contentShape(Rectangle())
+                    HStack(spacing: 0) {
+                        Button { model.tab = key } label: {
+                            // 굵기는 늘 같게 두고 색·밑줄로만 고른 탭을 나타낸다(탭이 움직이지 않게)
+                            Text(key == "members" ? PanelText.peopleTabText(model.memberCount) : label).typo(.uiStrong).foregroundStyle(on ? Theme.text : Theme.sub)
+                                .padding(.horizontal, 12).frame(height: 43)
+                                .overlay(alignment: .bottom) { Rectangle().fill(on ? Theme.primary : .clear).frame(height: 2) }
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(on ? .isSelected : [])
+                        if key == "side" {
+                            IconButton(icon: "xmark", label: "사이드 채팅 닫기", help: "닫기", iconSize: 10) { model.closeSidePanel() }
+                                .padding(.leading, -10)
+                        }
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityAddTraits(on ? .isSelected : [])
                 }
             }
-            .frame(maxWidth: .infinity)
+            .frame(maxWidth: .infinity, alignment: .leading)
             Rectangle().fill(Theme.line).frame(height: 1)
             switch model.tab {
             case "side" where model.side != nil: SideChatPanel(model: model, side: model.side!)

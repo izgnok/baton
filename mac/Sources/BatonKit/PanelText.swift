@@ -18,14 +18,14 @@ public enum PanelText {
 
     /// 나가거나 지운 방의 작업 폴더 중 남겨 둔 것(뒤에서 정리한 결과)
     public static func keptWorktreesNote(_ kept: [Kept]) -> String {
-        "방 작업 폴더 \(kept.map { "\($0.name)(\(keptText($0.reason)))" }.joined(separator: ", "))는 남겨 뒀어요"
+        "사본 \(kept.map { "\($0.name)(\(keptText($0.reason)))" }.joined(separator: ", "))는 남겨 뒀어요"
     }
 
     /// "멤버 n명" (방 머리줄·공개 방 카드)
     public static func memberCountText(_ n: Int) -> String { "참여자 \(n)명" }
 
-    /// 오른쪽 패널 참여자 탭 이름 "참여자(n)"
-    public static func peopleTabText(_ n: Int) -> String { "참여자(\(n))" }
+    /// 오른쪽 패널 참여자 탭 이름 "참여자 n"
+    public static func peopleTabText(_ n: Int) -> String { "참여자 \(n)" }
 
     /// 이 대화로 새 방 만들기 시트의 기본 이름
     /// "결제 개선" → "결제 개선 2"(이미 있으면 3, 4 …). "결제 개선 2" 를 다시 갈라도 "결제 개선 3"
@@ -69,7 +69,7 @@ public enum PanelText {
         switch dot {
         case .ok: "정상"
         case .receiving: "받는 중"
-        case .localChanges: "이 맥에서 고친 내용 있음"
+        case .localChanges: "이 PC에서 고친 내용 있음"
         case .conflict: "충돌"
         case .failed: "맞추지 못함"
         }
@@ -78,7 +78,7 @@ public enum PanelText {
     /// 카드 아래 한 줄(정상·받는 중이면 없음)
     public static func repoNote(_ dot: RepoDot) -> String? {
         switch dot {
-        case .localChanges: "이 맥에서 고친 내용이 있어요 · 다음 요청 때 함께 올라가요"
+        case .localChanges: "고친 내용은 다음 요청 때 올라가요"
         case .conflict: "기준 브랜치와 충돌해요"
         case .failed: "맞추지 못했어요"
         case .ok, .receiving: nil
@@ -88,7 +88,7 @@ public enum PanelText {
     /// 카드에 마우스를 올렸을 때: 원격 주소·원본·사본 경로(·처음 갈라진 브랜치는 기준과 다를 때만)
     public static func repoTooltip(remoteUrl: String, localPath: String?, worktreePath: String,
                                    baseBranch: String, originBranch: String) -> String {
-        var lines = ["원격 주소: \(remoteUrl)", "원본: \(localPath ?? "이 맥에 아직 없어요 · 자동으로 받는 중")", "사본: \(worktreePath)"]
+        var lines = ["원격 주소: \(remoteUrl)", "원본: \(localPath ?? "이 PC에 아직 없어요 · 받는 중")", "사본: \(worktreePath)"]
         if !originBranch.isEmpty, originBranch != baseBranch { lines.append("처음: \(originBranch)") }
         return lines.joined(separator: "\n")
     }
@@ -96,13 +96,13 @@ public enum PanelText {
     /// 공유하지 못한 레포 안내(채팅 한 줄). 마지막 이름의 받침으로 조사를 고른다
     public static func tooBigText(_ names: [String]) -> String {
         let list = names.joined(separator: ", ")
-        return "변경이 너무 커서 \(list)\(hasFinalConsonant(list) ? "을" : "를") 공유하지 못했어요 · push 해 주세요"
+        return "변경이 너무 커서 \(list)\(hasFinalConsonant(list) ? "을" : "를") 공유하지 못했어요. push 해 주세요"
     }
 
     /// 원격에서 최신을 받지 못해 이전 사본으로 실행했다는 안내(채팅 한 줄). 마지막 항목의 받침으로 조사를 고른다
     public static func staleText(_ repos: [(name: String, branch: String)]) -> String {
         let list = repos.map { "\($0.name) \($0.branch)" }.joined(separator: ", ")
-        return "\(list)\(hasFinalConsonant(list) ? "을" : "를") 원격에서 받지 못해 실행한 맥의 이전 사본으로 실행했어요"
+        return "\(list)\(hasFinalConsonant(list) ? "을" : "를") 원격에서 받지 못해 이전 사본으로 실행했어요"
     }
 
     /// 한글 받침 여부. 한글이 아니면(영문·숫자 끝) 받침 없음으로 본다
@@ -113,7 +113,7 @@ public enum PanelText {
 
     /// 공유 충돌 토스트
     public static func conflictToast(count: Int) -> String {
-        "먼저 고친 사람이 있어 내 수정본을 따로 올렸어요 (파일 \(count)개)"
+        "먼저 고친 사람이 있어 내 수정본을 따로 올렸어요(파일 \(count)개)"
     }
 
     public struct SharedFile: Equatable, Sendable {
@@ -156,9 +156,9 @@ public enum PanelText {
     /// 글로 보여 줄 수 없는 파일인지(앞 8KB 에 NUL 바이트가 있으면 바이너리로 본다)
     public static func isBinary(_ data: Data) -> Bool { data.prefix(8192).contains(0) }
 
-    /// 방 설정 모델·노력 요약(비어 있으면 "내 Claude 설정")
+    /// 방 설정 모델·노력 요약(비어 있으면 "내 설정")
     public static func modelSummary(model: String, effort: String) -> String {
         let s = [Format.modelLabel(model), Format.effortLabel(effort)].filter { !$0.isEmpty }.joined(separator: " · ")
-        return s.isEmpty ? "내 Claude 설정" : s
+        return s.isEmpty ? "내 설정" : s
     }
 }

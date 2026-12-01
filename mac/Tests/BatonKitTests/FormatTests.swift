@@ -14,7 +14,7 @@ import Testing
         #expect(Format.failText("CLAUDE_EXIT_2") == "Claude가 비정상 종료했어요(2)")
         #expect(Format.failText("WHAT") == "실행에 실패했어요(WHAT)")
         #expect(Format.failText(nil) == "실행에 실패했어요(알 수 없음)")
-        #expect(Format.failText("CLAUDE_NOT_FOUND") == "이 컴퓨터에서 claude를 찾지 못했어요")
+        #expect(Format.failText("CLAUDE_NOT_FOUND") == "이 PC에서 Claude Code를 찾지 못했어요")
         #expect(Format.errorText("EMAIL_TAKEN") == "이미 가입한 이메일이에요")
         #expect(Format.errorText("UPDATE_BUSY") == "Claude가 실행 중이에요. 끝난 뒤 다시 눌러 주세요")
         #expect(Format.errorText("WHAT") == "문제가 생겼어요(WHAT)")

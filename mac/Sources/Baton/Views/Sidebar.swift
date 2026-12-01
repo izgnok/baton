@@ -65,16 +65,11 @@ struct Sidebar: View {
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 2) {
-                        homeRow
-                        Button { sheet = .create } label: {
-                            Image(systemName: "plus").font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.sub)
-                                .frame(width: 28, height: 28).contentShape(Rectangle())
+                    // + 버튼은 홈 줄 위에 겹쳐 두어 홈 선택 배경이 방 줄과 같은 폭이 되게 한다
+                    homeRow
+                        .overlay(alignment: .trailing) {
+                            IconButton(icon: "plus", label: "새 방 만들기", box: 28) { sheet = .create }
                         }
-                        .buttonStyle(.plain)
-                        .help("새 방 만들기")
-                        .accessibilityLabel("새 방 만들기")
-                    }
                     if loadFailed { loadFailedRow }
                     ForEach(sections, id: \.key) { section in sectionView(section) }
                 }
@@ -107,7 +102,7 @@ struct Sidebar: View {
     private var loadFailedRow: some View {
         HStack(spacing: 8) {
             Text("방 목록을 불러오지 못했어요").typo(.caption).foregroundStyle(Theme.dangerText)
-            Button("다시 시도") { app.reloadRooms() }.buttonStyle(.text)
+            Button("다시 시도") { app.reloadRooms() }.buttonStyle(TextButtonStyle(color: Theme.accentText))
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 12).padding(.top, 8)
@@ -129,7 +124,6 @@ struct Sidebar: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help("홈(Claude 사용량·참가할 수 있는 방)")
     }
 
     private func collapsed(_ section: SidebarSection) -> Bool {
@@ -160,10 +154,10 @@ struct Sidebar: View {
             HStack(spacing: 6) {
                 Image(systemName: collapsed(section) ? "chevron.right" : "chevron.down")
                     .font(.system(size: 9, weight: .semibold)).frame(width: 10)
-                Text(title).typo(.uiStrong).lineLimit(1).truncationMode(.tail)
+                Text(title).typo(.captionStrong).lineLimit(1).truncationMode(.tail)
                 Spacer(minLength: 0)
             }
-            .foregroundStyle(Theme.text)
+            .foregroundStyle(Theme.sub)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 12)
             .frame(height: 28)
@@ -250,7 +244,7 @@ struct Sidebar: View {
     /// 끄는 동안 손에 붙는 모양: 사이드바 줄 크기의 카드
     private func dragChip(_ name: String, folder: Bool) -> some View {
         HStack(spacing: 6) {
-            if folder { Image(systemName: "folder").font(.system(size: 11)) }
+            if folder { Image(systemName: "folder").font(.system(size: 12)) }
             Text(name).typo(.ui).lineLimit(1).truncationMode(.tail)
         }
         .foregroundStyle(Theme.text)
@@ -300,17 +294,17 @@ struct Sidebar: View {
         switch which {
         case .create:
             FormSheet(
-                title: "방 이름을 정해 주세요", submitLabel: "방 만들기",
+                title: "새 방 만들기", submitLabel: "만들기",
                 fields: [.init(id: "name", label: "방 이름", placeholder: "예: 결제 개선")],
                 onSubmit: { v in
                     let room = try await app.call("createRoom", .object(["name": .string(v["name"] ?? "")]), toast: false)
-                    app.toast("방을 만들었어요")
+                    app.toast("새 방을 만들었어요")
                     if let id = room["id"]?.int { app.openRoom(id) }
                 })
         case .newCategory:
             FormSheet(
-                title: "카테고리 이름을 정해 주세요", submitLabel: "추가",
-                fields: [.init(id: "name", label: "카테고리 이름", placeholder: "예: 채용 플랫폼")],
+                title: "카테고리 추가", submitLabel: "추가",
+                fields: [.init(id: "name", label: "카테고리 이름", placeholder: "예: 웹 서비스")],
                 errors: Self.nameErrors,
                 onSubmit: { v in
                     _ = try await app.call("createCategory", .object(["name": .string(v["name"] ?? "")]), toast: false)
@@ -343,7 +337,7 @@ struct Sidebar: View {
                 })
         case .leaveRoom(let r):
             ConfirmSheet(title: "방에서 나갈까요?",
-                         message: owners[r.id] == app.user?["id"]?.int ? "방장이 나가면 먼저 들어온 참여자가 방장이 돼요" : "나간 뒤에도 초대 코드로 다시 들어올 수 있어요",
+                         message: owners[r.id] == app.user?["id"]?.int ? "방장이 나가면 먼저 들어온 참여자가 방장이 돼요" : nil,
                          confirmLabel: "나가기", danger: true) {
                 Task { await leave(r) }
             }

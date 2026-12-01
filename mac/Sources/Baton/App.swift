@@ -44,7 +44,7 @@ struct ContentView: View {
         .background(Theme.bg, ignoresSafeAreaEdges: .all)
         .ignoresSafeArea(.container, edges: .top) // 제목 막대를 숨긴 창이라 내용이 맨 위부터
         .background(alignment: .top) { WindowDragArea().frame(height: 52) } // 신호등 줄·머리줄의 빈 곳을 잡고 창을 옮긴다
-        .overlay(alignment: .bottom) { ToastHost(model: app.toasts) }
+        .overlay(alignment: .top) { ToastHost(model: app.toasts) }
         .environment(app)
         .onAppear { app.windowReady() }
         .task { await app.start() }

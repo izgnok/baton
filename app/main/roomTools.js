@@ -65,7 +65,7 @@ export function createRoomTools({
         const code = r.code
           ? `코드: 조각 ${r.code.parts}개(마지막 변경 ${members.find((m) => m.userId === r.code.updatedBy)?.name ?? r.code.updatedBy})`
           : '코드: 기준 브랜치 그대로';
-        const linked = getSource(r.id) ? '이 맥 원본 연결됨' : '이 맥 원본 연결 안 됨';
+        const linked = getSource(r.id) ? '이 PC 원본 연결됨' : '이 PC 원본 연결 안 됨';
         return `#${r.id} ${r.name} · 기준 ${r.baseBranch}${r.workBranch ? ` → 작업 ${r.workBranch}` : ''} · ${r.remoteUrl} · ${code} · ${linked}`;
       }).join('\n');
     },
@@ -73,7 +73,7 @@ export function createRoomTools({
     async local_repos({ query } = {}) {
       const q = String(query ?? '').trim().toLowerCase();
       const hits = repoIndex.filter((r) => !q || `${r.name}\n${r.remoteUrl}`.toLowerCase().includes(q));
-      if (!hits.length) return q ? `이 맥에서 "${query}" 에 맞는 레포를 못 찾았어요` : '이 맥에서 찾은 레포가 없어요';
+      if (!hits.length) return q ? `이 PC에서 ${query}에 맞는 레포를 못 찾았어요` : '이 PC에서 찾은 레포가 없어요';
       const lines = hits.slice(0, LOCAL_LIMIT).map((r) => `${r.name} · ${r.remoteUrl || '(원격 없음)'}`);
       if (hits.length > LOCAL_LIMIT) lines.push(`… 총 ${hits.length}개 중 ${LOCAL_LIMIT}개만 보여요`);
       return lines.join('\n');
@@ -86,7 +86,7 @@ export function createRoomTools({
       const before = repoId == null ? null : findRepo(repoId);
       const inIndex = matchRepo(repoIndex, remoteUrl);
       const source = (repoId != null && getSource(repoId)) || inIndex;
-      if (!await lsRemote(source || remoteUrl, baseBranch)) throw new Error(`기준 브랜치 ${baseBranch} 가 원격에 없어요`);
+      if (!await lsRemote(source || remoteUrl, baseBranch)) throw new Error(`기준 브랜치 ${baseBranch}가 원격에 없어요`);
 
       const repo = await client.request(MSG.ROOM_REPO_SET, {
         requestId, ...(repoId != null && { repoId }), remoteUrl, ...(name && { name }), baseBranch, ...(workBranch && { workBranch }),
@@ -98,10 +98,9 @@ export function createRoomTools({
         ? `${n}${eulReul(n)} ${base}에서 ${work}${euro(work)} 작업해요`
         : `${n}${eulReul(n)} ${base} 기준으로 작업해요`;
       if (!before) {
-        text += ' (지금 사본을 준비해요 · 다음 요청부터 바로 써요)';
-        if (!inIndex) text += ' 이 맥에는 아직 없어 자동으로 받아요';
+        text += inIndex ? '. 사본을 준비해요' : '. 이 PC에 없어서 받는 중이에요';
       } else if (before.baseBranch !== base) {
-        text += ' (코드 상태를 새 기준에서 다시 시작해요)';
+        text += '. 코드 상태를 새 기준에서 다시 시작해요';
       }
       return text;
     },
@@ -114,7 +113,7 @@ export function createRoomTools({
 
     async room_open_folder({ repoId }) {
       const dir = worktreeOf(findRepo(repoId));
-      if (!dir || !fs.existsSync(dir)) throw new Error('아직 이 맥에 사본이 없어요');
+      if (!dir || !fs.existsSync(dir)) throw new Error('아직 이 PC에 사본이 없어요');
       await openPath(dir);
       return `${dir}${eulReul(dir)} 열었어요`;
     },
@@ -123,9 +122,9 @@ export function createRoomTools({
       const repo = findRepo(repoId);
       const dir = path.resolve(String(p).replace(/^~(?=$|\/)/, os.homedir()));
       let info;
-      try { info = await inspectRepo(dir); } catch { throw new Error(`${dir} 는 git 레포가 아니에요`); }
+      try { info = await inspectRepo(dir); } catch { throw new Error(`${dir}는 git 레포가 아니에요`); }
       if (!info.remoteUrl || normalizeRemote(info.remoteUrl) !== normalizeRemote(repo.remoteUrl)) {
-        throw new Error(`${info.localPath} 의 원격 주소가 ${repo.name} 레포(${repo.remoteUrl})와 달라요`);
+        throw new Error(`${info.localPath}의 원격 주소가 ${repo.name} 레포(${repo.remoteUrl})와 달라요`);
       }
       setSource(repoId, info.localPath); // 하위 폴더를 줘도 레포 최상위를 원본으로 쓴다
       await syncRepo(repoId);

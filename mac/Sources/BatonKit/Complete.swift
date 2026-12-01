@@ -176,7 +176,7 @@ public enum Complete {
     }
 
     public static let maxAttachBytes = 2 * 1024 * 1024 * 1024
-    public static let tooLargeText = "파일이 너무 커요(2GB 까지)"
+    public static let tooLargeText = "파일이 너무 커요(2GB까지)"
 
     /// 글 끝에 줄을 바꿔 `@inputs/<이름>` 을 파일마다 한 줄씩 붙인다(글이 없으면 그 줄들만)
     public static func withAttachments(_ typed: String, paths: [String]) -> String {

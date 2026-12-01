@@ -16,11 +16,11 @@ public enum ComposerText {
     }
 
     /// 메뉴 항목(값, 글). 방 설정 값은 이름 뒤에 "(기본값)" 을 붙이고 값을 비운다(고르면 방 설정을 따른다).
-    /// 방 설정이 비어 있으면 맨 위에 "내 Claude 설정 (기본값)"
+    /// 방 설정이 비어 있으면 맨 위에 "내 설정(기본값)"
     public static func options(_ values: [String], roomDefault: String, label: (String) -> String) -> [(String, String)] {
-        if roomDefault.isEmpty { return [("", "내 Claude 설정 (기본값)")] + values.map { ($0, label($0)) } }
+        if roomDefault.isEmpty { return [("", "내 설정(기본값)")] + values.map { ($0, label($0)) } }
         let list = values.contains(roomDefault) ? values : [roomDefault] + values
-        return list.map { $0 == roomDefault ? ("", "\(label($0)) (기본값)") : ($0, label($0)) }
+        return list.map { $0 == roomDefault ? ("", "\(label($0))(기본값)") : ($0, label($0)) }
     }
 
     /// 내가 바꾼 상자에 붙는 툴팁
@@ -47,7 +47,7 @@ public enum ComposerText {
 
     public static let defaultPermission = "auto"
     public static let bypassPermission = "bypassPermissions"
-    public static let bypassConfirmMessage = "모든 도구를 묻지 않고 실행해요. 이 방, 내 요청에만 적용돼요"
+    public static let bypassConfirmMessage = "모든 도구를 묻지 않고 실행해요"
 
     private static func mode(_ value: String) -> PermissionMode? { permissionModes.first { $0.value == value } }
 
@@ -55,13 +55,13 @@ public enum ComposerText {
     public static func permissionTitle(_ value: String) -> String { "권한 \(mode(value)?.label ?? value)" }
 
     /// 메뉴 항목 한 줄: "자동 — Claude가 권한 결정을 처리해요"
-    public static func permissionItem(_ m: PermissionMode) -> String { "\(m.label) — \(m.detail)" }
+    public static func permissionItem(_ m: PermissionMode) -> String { "\(m.label) · \(m.detail)" }
 
     // MARK: 도구(커넥터)
 
     /// 묶음 키 순서와 제목
     public static let mcpGroups: [(key: String, title: String)] = [
-        ("local", "내 맥에 설치한 도구"), ("account", "Claude 계정에 연결한 도구"), ("plugin", "플러그인 도구"),
+        ("local", "내 PC에 설치한 도구"), ("account", "Claude 계정에 연결한 도구"), ("plugin", "플러그인 도구"),
     ]
 
     /// 상태 배지. 스위치가 꺼져 있으면 "꺼짐", 켰는데 목록이 아직 꺼진 상태로 읽은 거면 "확인 전"
@@ -71,7 +71,7 @@ public enum ComposerText {
         case "connected": return "연결됨"
         case "failed": return "실패"
         case "needsAuth": return "로그인 필요"
-        case "disabled": return "확인 전"
+        case "disabled": return "확인 중"
         default: return ""
         }
     }

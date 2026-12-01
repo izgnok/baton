@@ -26,7 +26,7 @@ struct AutocompleteView: View {
         }
         .frame(maxWidth: 480)
         .frame(height: Self.height(for: model.items.count))
-        .background(RoundedRectangle(cornerRadius: Theme.radius).fill(Theme.bg))
+        .background(RoundedRectangle(cornerRadius: Theme.radius).fill(Theme.card))
         .overlay(RoundedRectangle(cornerRadius: Theme.radius).strokeBorder(Theme.line, lineWidth: 1))
     }
 
@@ -41,10 +41,7 @@ struct AutocompleteView: View {
                 Text(item.desc).typo(.caption).foregroundStyle(Theme.sub)
                     .lineLimit(1).truncationMode(.tail)
                 Spacer(minLength: 0)
-                Text(Complete.sourceText[item.source] ?? item.source).typo(.caption).foregroundStyle(Theme.sub)
-                    .padding(.horizontal, 6).padding(.vertical, 1)
-                    .background(RoundedRectangle(cornerRadius: Theme.radius).fill(on ? Theme.bg : Theme.card))
-                    .fixedSize()
+                Badge(text: Complete.sourceText[item.source] ?? item.source)
             }
             .padding(.horizontal, 10)
             .frame(height: AutocompleteView.rowHeight)

@@ -78,11 +78,11 @@ import Testing
         #expect(t.count == 1)
         #expect(t[0].type == "local_agent" && t[0].agent && t[0].detail == "발송로그 조사" && t[0].toolUseId == "toolu_2")
         #expect(t[0].status == .completed && t[0].summary == "3건 찾음" && !t[0].ambient)
-        #expect(t[0].kindLabel == "서브에이전트" && t[0].statusLabel == "끝남")
+        #expect(t[0].kindLabel == "서브에이전트" && t[0].statusLabel == "완료")
     }
 
     @Test func stoppedAndFailedFromNotification() throws {
-        for (raw, st, label) in [("stopped", BackgroundTask.Status.stopped, "멈춤"), ("failed", .failed, "실패")] {
+        for (raw, st, label) in [("stopped", BackgroundTask.Status.stopped, "중단됨"), ("failed", .failed, "실패")] {
             let t = BackgroundTasks.build(try kinds([
                 (#"{"type":"system","subtype":"task_started","task_id":"b","description":"sleep","task_type":"local_bash"}"#, 1),
                 (#"{"type":"system","subtype":"task_notification","task_id":"b","status":"\#(raw)"}"#, 2),
@@ -120,10 +120,10 @@ import Testing
     }
 
     @Test func noticeTextByStatus() {
-        #expect(BackgroundTasks.noticeText(name: "빌드", status: .completed) == "백그라운드 작업 끝남 · 빌드")
-        #expect(BackgroundTasks.noticeText(name: "빌드", status: .stopped) == "백그라운드 작업 멈춤 · 빌드")
+        #expect(BackgroundTasks.noticeText(name: "빌드", status: .completed) == "백그라운드 작업 완료 · 빌드")
+        #expect(BackgroundTasks.noticeText(name: "빌드", status: .stopped) == "백그라운드 작업 중단됨 · 빌드")
         #expect(BackgroundTasks.noticeText(name: "빌드", status: .failed) == "백그라운드 작업 실패 · 빌드")
-        #expect(BackgroundTasks.noticeText(name: "", status: .completed) == "백그라운드 작업 끝남")
+        #expect(BackgroundTasks.noticeText(name: "", status: .completed) == "백그라운드 작업 완료")
     }
 
     @Test func fullDetailFromToolInput() throws {

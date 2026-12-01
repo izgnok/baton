@@ -62,8 +62,8 @@ test('room_repos: 레포 한 줄씩, 코드 상태·원본 연결 표시', async
     sources: { 1: '/x/insight' },
   });
   const out = (await tools('room_repos', {})).split('\n');
-  assert.equal(out[0], '#1 insight · 기준 release/1.0 → 작업 feature/X · git@example.com:team/insight.git · 코드: 기준 브랜치 그대로 · 이 맥 원본 연결됨');
-  assert.equal(out[1], '#2 lib · 기준 release/1.0 · git@example.com:team/insight.git · 코드: 조각 3개(마지막 변경 민수) · 이 맥 원본 연결 안 됨');
+  assert.equal(out[0], '#1 insight · 기준 release/1.0 → 작업 feature/X · git@example.com:team/insight.git · 코드: 기준 브랜치 그대로 · 이 PC 원본 연결됨');
+  assert.equal(out[1], '#2 lib · 기준 release/1.0 · git@example.com:team/insight.git · 코드: 조각 3개(마지막 변경 민수) · 이 PC 원본 연결 안 됨');
   assert.equal(await setup({ repos: [] }).tools('room_repos', {}), '방에 레포가 없어요');
 });
 
@@ -86,14 +86,14 @@ test('room_set_repo: 새 레포 — requestId 포함, 원본 있으면 그 경�
   assert.deepEqual(calls.request, [[MSG.ROOM_REPO_SET, {
     requestId: 'req-1', remoteUrl: 'git@example.com:team/insight.git', baseBranch: 'release/1.0', workBranch: 'feature/X',
   }]]);
-  assert.equal(out, 'insight를 release/1.0에서 feature/X로 작업해요 (지금 사본을 준비해요 · 다음 요청부터 바로 써요)');
+  assert.equal(out, 'insight를 release/1.0에서 feature/X로 작업해요. 사본을 준비해요');
 });
 
 test('room_set_repo: 새 레포, 원본 없으면 원격 주소로 확인하고 자동 받기 안내, 작업 브랜치 없음', async () => {
   const { tools, calls } = setup({ reply: (p) => repo({ ...p, name: '채용', workBranch: '' }) });
   const out = await tools('room_set_repo', { remoteUrl: 'git@example.com:team/hire.git', name: '채용', baseBranch: 'develop' });
   assert.deepEqual(calls.ls, [['git@example.com:team/hire.git', 'develop']]);
-  assert.equal(out, '채용을 develop 기준으로 작업해요 (지금 사본을 준비해요 · 다음 요청부터 바로 써요) 이 맥에는 아직 없어 자동으로 받아요');
+  assert.equal(out, '채용을 develop 기준으로 작업해요. 이 PC에 없어서 받는 중이에요');
   assert.equal(calls.request[0][1].workBranch, undefined);
 });
 
@@ -102,7 +102,7 @@ test('room_set_repo: 기존 레포 변경 — 원본은 getSource, 기준 바뀌
   const out = await tools('room_set_repo', { repoId: 1, remoteUrl: repo().remoteUrl, baseBranch: 'develop', workBranch: 'feature/Y' });
   assert.deepEqual(calls.ls, [['/home/insight', 'develop']]);
   assert.equal(calls.request[0][1].repoId, 1);
-  assert.equal(out, 'insight를 develop에서 feature/Y로 작업해요 (코드 상태를 새 기준에서 다시 시작해요)');
+  assert.equal(out, 'insight를 develop에서 feature/Y로 작업해요. 코드 상태를 새 기준에서 다시 시작해요');
   // 기준은 그대로, 작업 브랜치만 바꾸면 안내 없음
   const same = await tools('room_set_repo', { repoId: 1, remoteUrl: repo().remoteUrl, baseBranch: 'release/1.0', workBranch: 'feature/Z' });
   assert.equal(same, 'insight를 release/1.0에서 feature/Z로 작업해요');
@@ -110,7 +110,7 @@ test('room_set_repo: 기존 레포 변경 — 원본은 getSource, 기준 바뀌
 
 test('room_set_repo: 원격에 없는 기준 브랜치·잘못된 브랜치 이름·모르는 repoId 는 거부하고 서버에 안 보냄', async () => {
   const none = setup({ lsRemote: async () => false });
-  await assert.rejects(none.tools('room_set_repo', { remoteUrl: 'u', baseBranch: 'nope' }), /기준 브랜치 nope 가 원격에 없어요/);
+  await assert.rejects(none.tools('room_set_repo', { remoteUrl: 'u', baseBranch: 'nope' }), /기준 브랜치 nope가 원격에 없어요/);
   assert.equal(none.calls.request.length, 0);
 
   const bad = setup();
@@ -148,7 +148,7 @@ test('room_open_folder: 사본 있으면 열고, 없으면 거부', async () => 
   assert.equal(await a.tools('room_open_folder', { repoId: 1 }), `${dir}를 열었어요`);
   assert.deepEqual(a.calls.opened, [dir]);
   const b = setup({ wt: path.join(tmp, 'missing') });
-  await assert.rejects(b.tools('room_open_folder', { repoId: 1 }), /아직 이 맥에 사본이 없어요/);
+  await assert.rejects(b.tools('room_open_folder', { repoId: 1 }), /아직 이 PC에 사본이 없어요/);
   assert.equal(b.calls.opened.length, 0);
 });
 

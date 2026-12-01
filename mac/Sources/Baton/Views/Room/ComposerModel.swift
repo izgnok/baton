@@ -108,7 +108,7 @@ final class ComposerModel {
 
     /// 입력칸 안내 글(점검표 4장)
     var placeholder: String {
-        mode == .claude ? "Claude에게 보내기 (/ 명령, @ 파일)" : "사람끼리 대화 (Claude는 못 봐요)"
+        mode == .claude ? "Claude에게 보내기(/ 명령, @ 파일)" : "사람끼리 대화(Claude는 못 봐요)"
     }
 
     /// 이 방 기준 코어 호출(RoomModel.req 와 같게 roomId 를 붙인다. 방이 사라져도 쓸 수 있게 room 을 거치지 않는다). 실패는 알리지 않는다

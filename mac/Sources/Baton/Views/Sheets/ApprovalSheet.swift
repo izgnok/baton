@@ -37,7 +37,7 @@ struct ApprovalSheet: View {
         VStack(alignment: .leading, spacing: 16) {
             VStack(alignment: .leading, spacing: 4) {
                 HStack {
-                    Text("Claude가 허락을 구해요").typo(.heading).foregroundStyle(Theme.text)
+                    Text("Claude가 승인을 기다려요").typo(.heading).foregroundStyle(Theme.text)
                     Spacer(minLength: 8)
                     if remaining > 0 { Text("남은 승인 \(remaining)개").typo(.caption).foregroundStyle(Theme.sub) }
                 }
@@ -79,7 +79,7 @@ struct ApprovalSheet: View {
                 if showJSON {
                     ScrollView {
                         Text(ApprovalText.prettyJSON(request.input))
-                            .font(.system(size: 12, design: .monospaced)).foregroundStyle(Theme.sub)
+                            .typo(.code).foregroundStyle(Theme.sub)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .textSelection(.enabled)
                     }
@@ -98,7 +98,7 @@ struct ApprovalSheet: View {
         case .text(let t):
             inner { ScrollView { Text(t).typo(.ui).foregroundStyle(Theme.text).lineSpacing(4).frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled) }.frame(maxHeight: 220) }
         case .command(let c):
-            inner { ScrollView { Text(c).font(.system(size: 12, design: .monospaced)).foregroundStyle(Theme.text).frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled) }.frame(maxHeight: 120) }
+            inner { ScrollView { Text(c).typo(.code).foregroundStyle(Theme.text).frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled) }.frame(maxHeight: 120) }
         case .fields(let fs):
             inner {
                 VStack(alignment: .leading, spacing: 8) {

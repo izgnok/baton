@@ -37,9 +37,12 @@ struct BackgroundPanel: View {
     private func endedHeader(_ ended: [BackgroundTask]) -> some View {
         let p = BackgroundTasks.endedParts(ended.count, failed: ended.filter { $0.status == .failed }.count, open: endedOpen)
         return Button { endedOpen.toggle() } label: {
-            (Text(p.head) + Text(p.failed.map { " · \($0)" } ?? "").foregroundColor(Theme.dangerText) + Text(" \(p.tail)"))
-                .typo(.caption).foregroundStyle(Theme.sub)
-                .frame(height: 24).contentShape(Rectangle())
+            HStack(spacing: 4) {
+                (Text(p.head) + Text(p.failed.map { " · \($0)" } ?? "").foregroundColor(Theme.dangerText))
+                DisclosureChevron(open: endedOpen)
+            }
+            .typo(.caption).foregroundStyle(Theme.sub)
+            .frame(height: 24).contentShape(Rectangle())
         }
         .buttonStyle(.plain)
     }
@@ -84,7 +87,7 @@ private struct StopControl: View {
                 ProgressView().controlSize(.mini).frame(width: 16, height: 16)
             } else {
                 Button { model.stopTask(task) } label: {
-                    Image(systemName: "stop.fill").font(.system(size: 9)).foregroundStyle(Theme.dangerText)
+                    Image(systemName: "stop.fill").font(.system(size: 10)).foregroundStyle(Theme.dangerText)
                         .frame(width: 20, height: 20).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain).help("중단").accessibilityLabel("\(task.title) 중단")
@@ -113,8 +116,8 @@ private struct TaskDetailView: View {
         VStack(alignment: .leading, spacing: 0) {
             if !detail.isEmpty {
                 ScrollView {
-                    Text(detail).font(.system(size: 12, design: .monospaced)).foregroundStyle(Theme.text)
-                        .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading).padding(10)
+                    Text(detail).typo(.code).foregroundStyle(Theme.text)
+                        .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading).padding(12)
                 }
                 .frame(maxHeight: 90)
                 .fixedSize(horizontal: false, vertical: true)
@@ -147,20 +150,20 @@ private struct TaskDetailView: View {
     @ViewBuilder private var running: some View {
         switch output {
         case .loading: note("불러오는 중…")
-        case .notRunning: note("실행 중인 맥에서만 읽을 수 있어요")
+        case .notRunning: note("실행 중인 PC에서만 읽을 수 있어요")
         case .failed(let msg): note(msg)
         case .text(let s, let truncated):
             if s.isEmpty { note("아직 출력이 없어요") } else {
                 VStack(alignment: .leading, spacing: 0) {
                     MonoTextView(text: s).frame(height: 160)
-                    if truncated { Text("앞부분만 보여요").typo(.caption).foregroundStyle(Theme.sub).padding(.horizontal, 10).padding(.bottom, 8) }
+                    if truncated { Text("앞부분만 보여요").typo(.caption).foregroundStyle(Theme.sub).padding(.horizontal, 12).padding(.bottom, 8) }
                 }
             }
         }
     }
 
     private func note(_ text: String) -> some View {
-        Text(text).typo(.caption).foregroundStyle(Theme.sub).frame(maxWidth: .infinity, alignment: .leading).padding(10)
+        Text(text).typo(.caption).foregroundStyle(Theme.sub).frame(maxWidth: .infinity, alignment: .leading).padding(12)
     }
 
     /// 다시 읽는 동안 이전 출력은 그대로 둔다(깜빡임 방지)

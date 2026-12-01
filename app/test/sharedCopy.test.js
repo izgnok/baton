@@ -276,7 +276,7 @@ test('레포를 정하면: 요청한 맥은 실행이 끝난 뒤, 다른 맥은 
   await R.call('sendMessage', { roomId, text: '@claude 레포 정해줘' });
   const out = await until(() => fs.existsSync(toolOut) && JSON.parse(fs.readFileSync(toolOut, 'utf8')), '방 도구 결과');
   assert.equal(out.ok, true);
-  assert.match(out.text, /지금 사본을 준비해요 · 다음 요청부터 바로 써요/);
+  assert.match(out.text, /사본을 준비해요/);
   const repoId = (await R.call('openRoom', { roomId })).state.repos[0].id;
   // 다른 맥은 바로 준비한다(원본 레포에 사본이 등록된다)
   for (const m of [O1, O2]) {

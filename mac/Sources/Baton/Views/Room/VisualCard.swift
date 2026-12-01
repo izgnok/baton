@@ -20,7 +20,7 @@ struct VisualCard: View {
                 Text((path as NSString).lastPathComponent).typo(.caption).foregroundStyle(Theme.sub).lineLimit(1).truncationMode(.middle)
                 Spacer(minLength: 8)
                 Button("크게 보기") { room.openPreview(path) }.buttonStyle(.text)
-                Button("Finder 에서 보기") { Task { await room.openShared(path, reveal: true) } }.buttonStyle(.text)
+                Button("Finder에서 보기") { Task { await room.openShared(path, reveal: true) } }.buttonStyle(.text)
             }
             .padding(.horizontal, 12).padding(.vertical, 8)
             Rectangle().fill(Theme.line).frame(height: 1)
@@ -33,15 +33,15 @@ struct VisualCard: View {
     @ViewBuilder private var content: some View {
         switch phase {
         case .loading:
-            Text("불러오는 중").typo(.ui).foregroundStyle(Theme.sub).padding(12)
+            Text("불러오는 중…").typo(.ui).foregroundStyle(Theme.sub).padding(12)
         case .failed:
             HStack(spacing: 8) {
                 Text("파일을 불러오지 못했어요").typo(.ui).foregroundStyle(Theme.dangerText)
-                Button("다시 시도") { phase = .loading; Task { await load() } }.buttonStyle(.text)
+                Button("다시 시도") { phase = .loading; Task { await load() } }.buttonStyle(TextButtonStyle(color: Theme.accentText))
             }
             .padding(12)
         case .tooBig:
-            Text("너무 커서 미리보기를 못 해요").typo(.ui).foregroundStyle(Theme.sub).padding(12)
+            Text("파일이 커서 미리보기를 못 해요").typo(.ui).foregroundStyle(Theme.sub).padding(12)
         case .image(let img):
             Image(nsImage: img).resizable().aspectRatio(contentMode: .fit)
                 .frame(maxWidth: img.size.width, maxHeight: min(480, img.size.height))

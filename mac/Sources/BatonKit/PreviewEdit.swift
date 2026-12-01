@@ -11,10 +11,10 @@ public enum PreviewEdit {
         case notText
     }
 
-    public static let tooBigNote = "파일이 커서 여기서는 고칠 수 없어요 · 기본 앱으로 열어 주세요"
+    public static let tooBigNote = "파일이 커서 여기서는 고칠 수 없어요. 기본 앱으로 열어 주세요"
     public static let dirtyTitle = "저장하지 않은 변경이 있어요"
     public static let dirtyMessage = "저장하지 않고 넘어가면 고친 내용이 없어져요"
-    public static let savedToast = "저장했어요 · 모두에게 반영돼요"
+    public static let savedToast = "저장했어요"
 
     /// html 은 미리보기가 통째로 읽으므로 크기 제한이 없고, 그 밖의 글은 미리보기가 앞 `PreviewText.limit` 만 읽는다(잘리면 편집 불가)
     public static func state(kind: PanelText.FileKind, data: Data) -> State {

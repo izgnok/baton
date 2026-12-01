@@ -11,8 +11,6 @@ struct HumanMessageView: View {
 
     private var mine: Bool { m.userId == model.me }
     private var idx: Int { Format.personIndex(m.userId ?? 0) }
-    private var avatarFill: Color { mine ? Theme.mine : Theme.personText[idx] }
-    private var avatarText: Color { mine ? Theme.onMine : Theme.onPerson }
 
     var body: some View {
         if mine { mineBody } else { otherBody }
@@ -25,15 +23,9 @@ struct HumanMessageView: View {
     /// 채팅 고르기 조각(줄을 넘어 이어 고른다). 내 상자는 진녹 바탕이라 글·링크 색을 바탕에 맞춘다
     private var bubbleText: some View {
         SelectableText(text: MarkdownStyle.ns(SharedMention.linked(AttributedString(m.body)), size: 15, weight: .regular, color: mine ? Theme.onMine : Theme.text, lineSpacing: 5),
-                       hug: true, linkColor: mine ? Theme.onMine : Theme.accentText)
+                       hug: true, linkColor: mine ? Theme.onMine : Theme.accentText,
+                       selectionFill: mine ? Theme.mineSelection : nil)
             .padding(.horizontal, 14).padding(.vertical, 10)
-    }
-
-    private var avatar: some View {
-        Text(Format.initial(m.userName))
-            .font(Fonts.font(14, .bold)).foregroundStyle(avatarText)
-            .frame(width: 32, height: 32).background(Circle().fill(avatarFill))
-            .accessibilityHidden(true)
     }
 
     private var mineBody: some View {
@@ -56,11 +48,13 @@ struct HumanMessageView: View {
                         Text(m.userName ?? "알 수 없음").typo(.uiStrong).foregroundStyle(nameColor).lineLimit(1)
                     }
                     HStack(alignment: .bottom, spacing: 8) {
-                        time
+                        // 시각은 같은 사람 묶음의 첫 말풍선에만. 나머지는 마우스를 올리면 보인다
+                        if !continuing { time }
                         MaxWidth(limit: bubbleLimit) { bubble() }
+                            .help(continuing ? Format.formatTime(m.createdAt) : "")
                     }
                 }
-                if continuing { Color.clear.frame(width: 32, height: 1) } else { avatar }
+                if continuing { Color.clear.frame(width: 32, height: 1) } else { Avatar(name: m.userName, userId: m.userId, mine: mine) }
             }
             if let meta { RequestMeta(model: model, m: meta, mine: meta.userId == model.me).padding(.trailing, 40) }
         }
@@ -81,39 +75,34 @@ struct RequestMeta: View {
             // 실패·보류 사유는 칩에 마우스를 올리면 보인다
             if !answered { StatusBadge(status: m.status).help((m.status == "failed" || m.status == "held") ? m.error.map(Format.failText) ?? "" : "") }
             if m.status == "queued", mine, !m.body.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("/"), model.hasRunningRequest {
-                Button("지금 보내기") { model.inject(m.id) }.buttonStyle(.baton(.soft, .small)).help("실행 중인 Claude 가 다음 단계에서 읽고 같은 답에 반영해요")
+                Button("지금 보내기") { model.inject(m.id) }.buttonStyle(.baton(.soft, .small)).help("진행 중인 답에 바로 반영해요")
             }
             if ["queued", "running", "held"].contains(m.status), !answered, mine || model.isOwner {
-                Button("중단") { model.cancel(m.id) }.buttonStyle(.baton(.danger, .small)).help(m.status == "queued" ? "대기 취소" : "")
+                Button(m.status == "queued" ? "취소" : "중단") { model.cancel(m.id) }.buttonStyle(.baton(.danger, .small))
             }
             if ["failed", "held", "cancelled"].contains(m.status), mine {
                 Button("다시 보내기") { model.retry(m.id) }.buttonStyle(.baton(.soft, .small))
             }
             if m.status == "running", let ap = model.approvals[m.id] {
                 let text = ap.toolName == QuestionForm.toolName ? "\(ap.userName) 님 답 기다리는 중 · Claude 질문" : "\(ap.userName) 님 승인 기다리는 중 · \(ToolText.label(ap.toolName))"
-                Text(text).typo(.uiStrong).foregroundStyle(Theme.warnText).lineLimit(1).truncationMode(.tail).help(text)
+                Text(text).typo(.captionStrong).foregroundStyle(Theme.warnText).lineLimit(1).truncationMode(.tail).help(text)
             }
         }
+        .frame(height: 24) // 칩(20)과 작은 버튼(24)의 높이를 맞춘다
     }
 }
 
 struct StatusBadge: View {
     let status: String
 
-    private var colors: (bg: Color, fg: Color) {
+    private var tone: BadgeTone {
         switch status {
-        case "running": (Theme.accentSoft, Theme.accentText)
-        case "done": (Theme.successText.opacity(0.14), Theme.successText)
-        case "failed": (Theme.dangerText.opacity(0.14), Theme.dangerText)
-        case "held": (Theme.warnText.opacity(0.16), Theme.warnText)
-        default: (Theme.card, Theme.sub)
+        case "running", "done": .accent
+        case "failed": .danger
+        case "held": .warn
+        default: .neutral
         }
     }
 
-    var body: some View {
-        Text(Format.statusText[status] ?? status)
-            .typo(.captionStrong).foregroundStyle(colors.fg)
-            .padding(.horizontal, 8).frame(height: 20)
-            .background(RoundedRectangle(cornerRadius: Theme.radius).fill(colors.bg))
-    }
+    var body: some View { Badge(text: Format.statusText[status] ?? status, tone: tone) }
 }

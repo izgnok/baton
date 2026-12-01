@@ -31,6 +31,7 @@ struct MembersPanel: View {
                 membersCard
                 defaultsCard
                 if model.isOwner { settingsCard }
+                dangerRow
             }
             .padding(12)
         }
@@ -45,13 +46,13 @@ struct MembersPanel: View {
                 ConfirmSheet(title: "방을 삭제할까요?", message: "대화와 공유 파일이 모두 사라지고 되돌릴 수 없어요",
                              confirmLabel: "삭제", danger: true) { Task { await deleteRoom() } }
             case .regenerate:
-                ConfirmSheet(title: "초대 코드를 바꿀까요?", message: "지금 코드는 더 이상 쓸 수 없어요. 이미 참여한 사람은 그대로예요",
+                ConfirmSheet(title: "초대 코드를 바꿀까요?", message: "지금 코드는 더 이상 쓸 수 없어요",
                              confirmLabel: "바꾸기") {
                     Task { if (try? await model.req("regenerateInvite")) != nil { model.app.toast("초대 코드를 새로 만들었어요") } }
                 }
             case .leave:
                 ConfirmSheet(title: "방에서 나갈까요?",
-                             message: model.isOwner ? "방장이 나가면 먼저 들어온 참여자가 방장이 돼요" : "나간 뒤에도 초대 코드로 다시 들어올 수 있어요",
+                             message: model.isOwner ? "방장이 나가면 먼저 들어온 참여자가 방장이 돼요" : nil,
                              confirmLabel: "나가기", danger: true) { Task { await leaveRoom() } }
             }
         }
@@ -63,8 +64,8 @@ struct MembersPanel: View {
         let code = model.state?["room"]?["inviteCode"]?.string ?? ""
         return HStack(spacing: 8) {
             VStack(alignment: .leading, spacing: 2) {
-                Text("초대 코드").typo(.caption).foregroundStyle(Theme.sub)
-                Text(code).font(.system(size: 24, weight: .bold, design: .monospaced)).foregroundStyle(Theme.text)
+                Text("초대 코드").typo(.uiStrong).foregroundStyle(Theme.text)
+                Text(code).typo(.codeLarge).foregroundStyle(Theme.text)
                     .lineLimit(1).textSelection(.enabled)
             }
             Spacer(minLength: 4)
@@ -87,11 +88,6 @@ struct MembersPanel: View {
                 if i > 0 { Rectangle().fill(Theme.line).frame(height: 1).padding(.vertical, 8) }
                 memberRow(m)
             }
-            // 목록 맨 아래 텍스트 버튼(고정 해제, MB7)
-            Rectangle().fill(Theme.line).frame(height: 1).padding(.top, 8)
-            Button("방 나가기") { sheet = .leave }
-                .buttonStyle(TextButtonStyle(color: Theme.dangerText))
-                .padding(.top, 4).padding(.leading, -6)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .card(padding: 12)
@@ -99,23 +95,17 @@ struct MembersPanel: View {
 
     private func memberRow(_ m: Member) -> some View {
         let mine = m.id == model.me
-        let idx = Format.personIndex(m.id)
         let st = model.memberStatus[m.id]
         return VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 8) {
-                Text(Format.initial(m.name)).font(Fonts.font(11, .bold)).foregroundStyle(mine ? Theme.onMine : Theme.onPerson)
-                    .frame(width: 20, height: 20).background(Circle().fill(mine ? Theme.mine : Theme.personText[idx]))
+                Avatar(name: m.name, userId: m.id, mine: mine, size: 24)
                 Text(m.name).typo(.uiStrong).foregroundStyle(Theme.text).lineLimit(1).truncationMode(.tail)
-                if m.isOwner {
-                    Text("방장").typo(.captionStrong).foregroundStyle(Theme.accentText)
-                        .padding(.horizontal, 8).frame(height: 20)
-                        .background(RoundedRectangle(cornerRadius: Theme.radius).fill(Theme.accentSoft))
-                }
+                if m.isOwner { Badge(text: "방장", tone: .accent) }
                 Spacer(minLength: 0)
             }
             // 문제가 있을 때만 알린다
             if let st, !st.claude {
-                Text("Claude 로그인 안 됨").typo(.caption).foregroundStyle(Theme.warnText).padding(.leading, 28)
+                Text("Claude 로그인 안 됨").typo(.caption).foregroundStyle(Theme.warnText).padding(.leading, 32)
             }
         }
     }
@@ -126,21 +116,21 @@ struct MembersPanel: View {
         let dM = model.defaultModel
         let dE = model.defaultEffort
         return VStack(alignment: .leading, spacing: 8) {
-            Text("모델·노력").typo(.uiStrong).foregroundStyle(Theme.text)
+            Text("방 기본 모델·노력").typo(.uiStrong).foregroundStyle(Theme.text)
             if model.isOwner {
                 HStack(spacing: 8) {
                     Text("모델").typo(.caption).foregroundStyle(Theme.sub).frame(width: 28, alignment: .leading)
                     PickMenu(
-                        title: dM.isEmpty ? "각자 Claude 설정" : Format.modelLabel(dM),
-                        options: [("", "각자 Claude 설정")] + (Format.models.contains(dM) || dM.isEmpty ? Format.models : Format.models + [dM]).map { ($0, Format.modelLabel($0)) },
+                        title: dM.isEmpty ? "각자 설정" : Format.modelLabel(dM),
+                        options: [("", "각자 설정")] + (Format.models.contains(dM) || dM.isEmpty ? Format.models : Format.models + [dM]).map { ($0, Format.modelLabel($0)) },
                         current: dM,
                         onPick: { save(["defaultModel": .string($0)]) })
                 }
                 HStack(spacing: 8) {
                     Text("노력").typo(.caption).foregroundStyle(Theme.sub).frame(width: 28, alignment: .leading)
                     PickMenu(
-                        title: dE.isEmpty ? "각자 Claude 설정" : Format.effortLabel(dE),
-                        options: [("", "각자 Claude 설정")] + (ComposerModel.efforts.contains(dE) || dE.isEmpty ? ComposerModel.efforts : ComposerModel.efforts + [dE]).map { ($0, Format.effortLabel($0)) },
+                        title: dE.isEmpty ? "각자 설정" : Format.effortLabel(dE),
+                        options: [("", "각자 설정")] + (ComposerModel.efforts.contains(dE) || dE.isEmpty ? ComposerModel.efforts : ComposerModel.efforts + [dE]).map { ($0, Format.effortLabel($0)) },
                         current: dE,
                         onPick: { save(["defaultEffort": .string($0)]) })
                 }
@@ -168,12 +158,7 @@ struct MembersPanel: View {
 
     private var settingsCard: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text("방 설정").typo(.uiStrong).foregroundStyle(Theme.text)
-                Spacer(minLength: 8)
-                Button("방 삭제") { sheet = .delete }
-                    .buttonStyle(TextButtonStyle(color: Theme.dangerText))
-            }
+            Text("방 설정").typo(.uiStrong).foregroundStyle(Theme.text)
             Toggle(isOn: Binding(get: { model.isPublic }, set: { setPublic($0) })) {
                 Text("공개 방").typo(.ui).foregroundStyle(Theme.text)
             }
@@ -190,6 +175,16 @@ struct MembersPanel: View {
     }
 
     // MARK: 나가기·삭제
+
+    /// 위험한 동작은 패널 맨 아래 한 줄에 모은다
+    private var dangerRow: some View {
+        HStack(spacing: 4) {
+            Button("방 나가기") { sheet = .leave }
+            if model.isOwner { Button("방 삭제") { sheet = .delete } }
+            Spacer(minLength: 0)
+        }
+        .buttonStyle(TextButtonStyle(color: Theme.dangerText))
+    }
 
     // 서버가 받으면 바로 목록으로 간다(작업 폴더 정리는 코어가 뒤에서 하고 남긴 것만 따로 알림). 두 번 눌러도 한 번만
     private func deleteRoom() async {

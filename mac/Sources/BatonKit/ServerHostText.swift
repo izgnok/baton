@@ -38,7 +38,7 @@ public enum ServerHostText {
 
     public static func statusText(_ state: ServerHostState, port: Int) -> String {
         switch state {
-        case .off: "꺼져 있어요"
+        case .off: "서버가 꺼져 있어요"
         case .starting: "서버를 켜는 중이에요"
         case .running: "서버가 실행 중이에요"
         case .foreign: foreignText(port: port)

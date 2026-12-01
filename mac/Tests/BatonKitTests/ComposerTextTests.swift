@@ -15,13 +15,13 @@ import Testing
     @Test func followRoomOptionAndHelp() {
         let label = { (v: String) in v.uppercased() }
         let o = ComposerText.options(["a", "b"], roomDefault: "b", label: label)
-        #expect(o.map(\.0) == ["a", ""] && o.map(\.1) == ["A", "B (기본값)"])
+        #expect(o.map(\.0) == ["a", ""] && o.map(\.1) == ["A", "B(기본값)"])
         let extra = ComposerText.options(["a"], roomDefault: "z", label: label)
-        #expect(extra.map(\.0) == ["", "a"] && extra.map(\.1) == ["Z (기본값)", "A"])
+        #expect(extra.map(\.0) == ["", "a"] && extra.map(\.1) == ["Z(기본값)", "A"])
         let none = ComposerText.options(["a"], roomDefault: "", label: label)
-        #expect(none.map(\.0) == ["", "a"] && none.map(\.1) == ["내 Claude 설정 (기본값)", "A"])
+        #expect(none.map(\.0) == ["", "a"] && none.map(\.1) == ["내 설정(기본값)", "A"])
         #expect(ComposerText.roomSettingHelp(model: "claude-opus-5-5", effort: "high") == "방 설정: Opus 5.5 · 높음")
-        #expect(ComposerText.roomSettingHelp(model: "", effort: "") == "방 설정: 내 Claude 설정")
+        #expect(ComposerText.roomSettingHelp(model: "", effort: "") == "방 설정: 내 설정")
     }
 
     @Test func permissionModes() {
@@ -30,8 +30,8 @@ import Testing
         #expect(ComposerText.permissionTitle("auto") == "권한 자동")
         #expect(ComposerText.permissionTitle("acceptEdits") == "권한 편집 자동 수락")
         #expect(ComposerText.permissionTitle("zzz") == "권한 zzz")
-        #expect(ComposerText.permissionItem(ComposerText.permissionModes[0]) == "자동 — Claude가 권한 결정을 처리해요")
-        #expect(ComposerText.permissionItem(ComposerText.permissionModes[4]) == "권한 무시 — 모두 묻지 않아요")
+        #expect(ComposerText.permissionItem(ComposerText.permissionModes[0]) == "자동 · Claude가 권한 결정을 처리해요")
+        #expect(ComposerText.permissionItem(ComposerText.permissionModes[4]) == "권한 무시 · 모두 묻지 않아요")
     }
 
     @Test func mcpTexts() {
@@ -39,7 +39,7 @@ import Testing
         #expect(ComposerText.mcpBadge(status: "failed", enabled: true) == "실패")
         #expect(ComposerText.mcpBadge(status: "needsAuth", enabled: true) == "로그인 필요")
         #expect(ComposerText.mcpBadge(status: "connected", enabled: false) == "꺼짐")
-        #expect(ComposerText.mcpBadge(status: "disabled", enabled: true) == "확인 전")
+        #expect(ComposerText.mcpBadge(status: "disabled", enabled: true) == "확인 중")
         #expect(ComposerText.mcpDisplayName("claude.ai Gmail", group: "account") == "Gmail")
         #expect(ComposerText.mcpDisplayName("plugin:context7:context7", group: "plugin") == "context7:context7")
         #expect(ComposerText.mcpDisplayName("claude.ai Gmail", group: "local") == "claude.ai Gmail")

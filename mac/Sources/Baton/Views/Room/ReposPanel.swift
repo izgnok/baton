@@ -151,7 +151,7 @@ struct ReposPanel: View {
                 Spacer(minLength: 4)
                 Circle().fill(dotColor(dot)).frame(width: 8, height: 8).help(PanelText.repoDotLabel(dot))
             }
-            Text(branches).font(.system(size: 12, design: .monospaced)).foregroundStyle(Theme.sub)
+            Text(branches).typo(.code).foregroundStyle(Theme.sub)
                 .lineLimit(1).truncationMode(.middle)
             if let note {
                 Text(note).typo(.caption).foregroundStyle(dot == .localChanges ? Theme.warnText : Theme.dangerText)
@@ -172,20 +172,13 @@ struct ReposPanel: View {
                 Spacer(minLength: 8)
                 Button("추가") { Task { await rm.addDir() } }
                     .buttonStyle(TextButtonStyle(color: Theme.accentText))
-                    .help("Claude가 읽을 폴더를 골라요")
             }
             ForEach(rm.readDirs, id: \.self) { d in
                 HStack(spacing: 8) {
                     Text(ToolText.shortPath(d)).typo(.caption).foregroundStyle(Theme.text)
                         .lineLimit(1).truncationMode(.middle).help(d)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                    Button { Task { await rm.removeDir(d) } } label: {
-                        Image(systemName: "xmark").font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(Theme.sub).frame(width: 20, height: 20).contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .help("목록에서 빼기(폴더는 그대로)")
-                    .accessibilityLabel("\(ToolText.shortPath(d)) 목록에서 빼기")
+                    IconButton(icon: "xmark", label: "\(ToolText.shortPath(d)) 목록에서 빼기", help: "목록에서 빼기", iconSize: 10, box: 20) { Task { await rm.removeDir(d) } }
                 }
             }
         }

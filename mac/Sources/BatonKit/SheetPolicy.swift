@@ -22,7 +22,7 @@ public enum ApprovalAction: Sendable, Equatable {
 }
 
 public enum SheetPolicy {
-    public static let bannerText = "승인 요청이 있어요 · 지금 창을 닫으면 떠요"
+    public static let bannerText = "승인 요청이 있어요. 이 창을 닫으면 보여요"
 
     public static func onApproval(open: SheetKind) -> ApprovalAction {
         switch open {

@@ -14,8 +14,9 @@ struct ToastView: View {
                 .padding(.vertical, 8)
                 .background(RoundedRectangle(cornerRadius: Theme.radius).fill(Theme.text))
                 .frame(maxWidth: 480)
-                .padding(.bottom, 24)
-                .transition(.move(edge: .bottom).combined(with: .opacity))
+                .padding(.top, 60) // 머리줄(52) 아래. 아래쪽 입력창을 가리지 않는다
+                .allowsHitTesting(false)
+                .transition(.move(edge: .top).combined(with: .opacity))
         }
     }
 }

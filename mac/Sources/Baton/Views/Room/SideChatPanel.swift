@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// 오른쪽 칸 "사이드 채팅": 머리(제목 · ✕), 고른 글, 질문과 답, 입력칸
+/// 오른쪽 칸 "사이드 채팅": 고른 글, 질문과 답, 입력칸(제목·닫기 ✕ 는 탭 줄에 있다)
 struct SideChatPanel: View {
     let model: RoomModel
     let side: SideChatModel
@@ -8,8 +8,6 @@ struct SideChatPanel: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            header
-            Rectangle().fill(Theme.line).frame(height: 1)
             ScrollViewReader { proxy in
                 ScrollView {
                     VStack(alignment: .leading, spacing: 12) {
@@ -29,19 +27,6 @@ struct SideChatPanel: View {
         .environment(\.chatWidth, 300)
         .environment(\.textPickable, false)
         .onChange(of: side.focusSerial, initial: true) { inputFocused = true }
-    }
-
-    private var header: some View {
-        HStack {
-            Text("사이드 채팅").typo(.uiStrong).foregroundStyle(Theme.text)
-            Spacer()
-            Button { model.closeSidePanel() } label: {
-                Image(systemName: "xmark").font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.sub)
-                    .frame(width: 24, height: 24).contentShape(Rectangle())
-            }
-            .buttonStyle(.plain).help("닫기").accessibilityLabel("사이드 채팅 닫기")
-        }
-        .padding(.horizontal, 12).frame(height: 40)
     }
 
     private var quoteView: some View {
@@ -64,7 +49,7 @@ private struct SideTurnView: View {
         let t = turn
         VStack(alignment: .leading, spacing: 8) {
             Text(t.question).typo(.body).foregroundStyle(Theme.onMine).textSelection(.enabled)
-                .padding(.horizontal, 12).padding(.vertical, 8)
+                .padding(.horizontal, 14).padding(.vertical, 10)
                 .background(RoundedRectangle(cornerRadius: Theme.radius).fill(Theme.mine))
                 .frame(maxWidth: .infinity, alignment: .trailing)
             ForEach(side.parts(t), id: \.id) { ClaudePartView(model: model, part: $0) }
@@ -75,7 +60,7 @@ private struct SideTurnView: View {
                     ProgressLineView(line: ProgressLine(label: step.label, detail: step.detail, since: t.events.first?.at ?? t.startedAt))
                     Button(side.stopping ? "멈추는 중…" : "중단") { side.stop() }.buttonStyle(.text).disabled(side.stopping)
                 }
-            case .canceled: Text("중단함").typo(.caption).foregroundStyle(Theme.sub)
+            case .canceled: Text("중단됨").typo(.caption).foregroundStyle(Theme.sub)
             case .failed(let msg): Text(msg).typo(.ui).foregroundStyle(Theme.dangerText)
             case .done: EmptyView()
             }
@@ -94,7 +79,7 @@ private struct SideInput: View {
             if let n = side.notice {
                 HStack(spacing: 8) {
                     Text(n).typo(.caption).foregroundStyle(Theme.dangerText)
-                    if side.canRetry { Button("다시 시도") { side.retry() }.buttonStyle(.text) }
+                    if side.canRetry { Button("다시 시도") { side.retry() }.buttonStyle(TextButtonStyle(color: Theme.accentText)) }
                 }
             }
             HStack(alignment: .bottom, spacing: 6) {
@@ -103,14 +88,13 @@ private struct SideInput: View {
                     .focused(inputFocused)
                     .onSubmit { side.send() }
                     .disabled(side.running)
-                Button { side.send() } label: {
-                    Image(systemName: "arrow.up.circle.fill").font(.system(size: 18)).foregroundStyle(Theme.primary)
-                }
-                .buttonStyle(.plain).disabled(side.running || side.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                .help("보내기").accessibilityLabel("보내기")
+                Button("보내기") { side.send() }
+                    .buttonStyle(.baton(.primary, .small))
+                    .disabled(side.running || side.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
             .padding(8)
-            .boxed()
+            .background(RoundedRectangle(cornerRadius: Theme.radius).fill(Theme.card))
+            .overlay(RoundedRectangle(cornerRadius: Theme.radius).strokeBorder(inputFocused.wrappedValue ? Theme.accent : Theme.line, lineWidth: inputFocused.wrappedValue ? 2 : 1))
         }
         .padding(12)
     }

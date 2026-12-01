@@ -103,7 +103,7 @@ struct StepGroupView: View {
     /// 마지막 도구 줄의 이름(예: "명령 실행"), 없으면 "생각하는 중"
     private static func current(_ parts: [ClaudePart]) -> String {
         for p in parts.reversed() { if case .tool(_, _, let name, let input) = p { return "\(ToolText.summary(name: name, input: input).label) 중" } }
-        return "생각하는 중"
+        return "생각하는 중…"
     }
 }
 
@@ -133,7 +133,7 @@ struct PlanCardView: View {
             if isOpen {
                 ForEach(Array(items.enumerated()), id: \.offset) { _, item in
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        Image(systemName: Self.icon(item.status)).font(.system(size: 11)).foregroundStyle(Theme.sub)
+                        Image(systemName: Self.icon(item.status)).font(.system(size: 12)).foregroundStyle(Theme.sub)
                         Text(item.content).typo(.ui).foregroundStyle(item.status == .inProgress ? Theme.text : Theme.sub)
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -141,7 +141,7 @@ struct PlanCardView: View {
             }
         }
         .frame(maxWidth: isOpen ? .infinity : nil, alignment: .leading)
-        .padding(.horizontal, isOpen ? 10 : 0).padding(.vertical, isOpen ? 8 : 0)
+        .padding(.horizontal, isOpen ? 12 : 0).padding(.vertical, isOpen ? 8 : 0)
         .modifier(OptionalBox(on: isOpen))
     }
 
@@ -243,7 +243,7 @@ struct AgentCardView: View {
                     DisclosureChevron(open: open).frame(width: 10)
                     Text(head).lineLimit(1).truncationMode(.tail)
                     Spacer(minLength: 8)
-                    Text(running ? "작업 중" : "끝남").typo(.caption).foregroundStyle(running ? Theme.accentText : Theme.sub).fixedSize()
+                    Text(running ? "실행 중" : "완료").typo(.caption).foregroundStyle(running ? Theme.accentText : Theme.sub).fixedSize()
                 }
                 .typo(.ui).foregroundStyle(Theme.sub)
                 .padding(.horizontal, 12).padding(.vertical, 8)

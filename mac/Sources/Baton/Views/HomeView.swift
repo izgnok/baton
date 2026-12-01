@@ -150,12 +150,12 @@ struct HomeView: View {
                 Button("초대 코드로 참가") { joinCodeOpen = true }.buttonStyle(.baton(.secondary, .small))
             }
             if publicRooms.isEmpty {
-                Text("초대 코드 없이 들어갈 수 있는 공개 방이 없어요").typo(.ui).foregroundStyle(Theme.sub)
+                Text("참가할 수 있는 방이 없어요").typo(.ui).foregroundStyle(Theme.sub)
             }
             ForEach(publicRooms) { r in
                 HStack(spacing: 12) {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(r.name).typo(.heading).foregroundStyle(Theme.text).lineLimit(1).truncationMode(.tail).help(r.name)
+                        Text(r.name).typo(.uiStrong).foregroundStyle(Theme.text).lineLimit(1).truncationMode(.tail).help(r.name)
                         Text(PanelText.memberCountText(r.memberCount)).typo(.caption).foregroundStyle(Theme.sub)
                     }
                     Spacer(minLength: 8)
@@ -169,7 +169,7 @@ struct HomeView: View {
         }
         .sheet(isPresented: $joinCodeOpen) {
             FormSheet(
-                title: "초대 코드를 입력해 주세요", submitLabel: "참가하기",
+                title: "초대 코드로 참가", submitLabel: "참가",
                 fields: [.init(id: "code", label: "초대 코드", placeholder: "ABC123")],
                 errors: ["NOT_FOUND": "초대 코드를 찾을 수 없어요"],
                 onSubmit: { v in

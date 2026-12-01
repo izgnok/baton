@@ -71,7 +71,7 @@ private struct PrettyInputText: View, Equatable {
 
     var body: some View {
         Text(ToolLineView.pretty(input))
-            .font(.system(size: 12, design: .monospaced)).foregroundStyle(Theme.sub)
+            .typo(.code).foregroundStyle(Theme.sub)
             .frame(maxWidth: .infinity, alignment: .leading)
             .textSelection(.enabled)
             .padding(.horizontal, 12).padding(.bottom, 12)

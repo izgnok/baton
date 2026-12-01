@@ -49,7 +49,7 @@ struct ChatItemView: View {
         case .claudeHead(let modelName):
             claudeLine(top: 0) {
                 HStack(spacing: 6) {
-                    Text("CLAUDE").font(Fonts.font(12, .semibold)).tracking(0.7).foregroundStyle(Theme.primary)
+                    Text("CLAUDE").typo(.captionStrong).tracking(0.7).foregroundStyle(Theme.primary)
                     if let label = modelName.map(Format.modelLabel), !label.isEmpty {
                         Text("· \(label)").typo(.caption).foregroundStyle(Theme.sub)
                     }
@@ -91,13 +91,5 @@ struct ChatItemView: View {
                 .lineLimit(1).truncationMode(.tail).help(m.body)
                 .frame(maxWidth: .infinity, alignment: .center)
         }
-    }
-}
-
-extension View {
-    /// 카드 바탕 + 선 테두리 상자(남의 말·진행 표시·서브에이전트·도구 줄·diff 카드)
-    func boxed() -> some View {
-        background(RoundedRectangle(cornerRadius: Theme.radius).fill(Theme.card))
-            .overlay(RoundedRectangle(cornerRadius: Theme.radius).strokeBorder(Theme.line, lineWidth: 1))
     }
 }

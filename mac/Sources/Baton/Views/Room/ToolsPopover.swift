@@ -54,7 +54,7 @@ final class ToolsModel {
         loggingIn.insert(s.name)
         defer { loggingIn.remove(s.name) }
         guard (try? await room.req("mcpLogin", ["name": .string(s.name)], timeout: .seconds(310))) != nil else { return }
-        if s.group == "account" { room.app.toast("브라우저에서 로그인을 마치면 ↻ 를 눌러 주세요") }
+        if s.group == "account" { room.app.toast("브라우저에서 로그인을 마치면 ↻를 눌러 주세요") }
         await refresh()
     }
 
@@ -93,18 +93,12 @@ struct ToolsPopover: View {
         HStack(spacing: 8) {
             VStack(alignment: .leading, spacing: 2) {
                 Text("이 방에서 쓸 내 도구").typo(.uiStrong).foregroundStyle(Theme.text)
-                Text("내 요청에만 적용돼요").typo(.caption).foregroundStyle(Theme.sub)
             }
             Spacer(minLength: 8)
             if tools.loading {
                 ProgressView().controlSize(.small)
             } else {
-                Button { Task { await tools.refresh() } } label: {
-                    Image(systemName: "arrow.clockwise").font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.sub)
-                        .frame(width: 24, height: 24).contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .help("다시 확인(연결 상태를 새로 읽어요)")
+                IconButton(icon: "arrow.clockwise", label: "다시 확인") { Task { await tools.refresh() } }
             }
         }
         .padding(.horizontal, 16).padding(.vertical, 12)
@@ -158,14 +152,12 @@ struct ToolsPopover: View {
                 Text("로그인 중…").typo(.caption).foregroundStyle(Theme.sub).lineLimit(1).fixedSize()
             } else if on && s.status == "needsAuth" {
                 // 초록(연결됨 배지 색)이면 연결된 걸로 읽힌다 → 로그인 필요 배지와 같은 주황
-                Button("로그인하기") { Task { await tools.login(s) } }
+                Button("로그인") { Task { await tools.login(s) } }
                     .buttonStyle(TextButtonStyle(color: Theme.warnText))
-                    .help("브라우저에서 인증해요")
             } else if on && s.status == "failed" {
-                Button("다시 연결") { Task { await tools.refresh() } }
+                Button("다시 확인") { Task { await tools.refresh() } }
                     .buttonStyle(TextButtonStyle(color: Theme.dangerText))
                     .disabled(tools.loading)
-                    .help("연결을 다시 확인해요")
             } else if !badge.isEmpty {
                 Text(badge).typo(.caption).foregroundStyle(color(s.status, on)).lineLimit(1).fixedSize()
             }

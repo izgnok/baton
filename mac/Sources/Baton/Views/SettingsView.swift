@@ -12,10 +12,10 @@ struct SettingsView: View {
         VStack(alignment: .leading, spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
                 Toggle(isOn: Binding(get: { app.hostServerOn }, set: { app.setHostServer($0) })) {
-                    Text("이 맥에서 서버 실행").typo(.uiStrong).foregroundStyle(Theme.text)
+                    Text("이 PC에서 서버 실행").typo(.uiStrong).foregroundStyle(Theme.text)
                 }
                 .toggleStyle(.switch)
-                Text("앱을 완전히 종료(⌘Q)하면 서버도 꺼져요").typo(.caption).foregroundStyle(Theme.sub)
+                Text("⌘Q로 앱을 종료하면 서버도 꺼져요").typo(.caption).foregroundStyle(Theme.sub)
             }
 
             VStack(alignment: .leading, spacing: 8) {
@@ -25,7 +25,7 @@ struct SettingsView: View {
                 if host.state == .running {
                     if let url = host.lanURL {
                         HStack(spacing: 8) {
-                            Text("다른 맥에서 접속할 주소: \(url)").typo(.ui).foregroundStyle(Theme.text)
+                            Text("접속 주소: \(url)").typo(.ui).foregroundStyle(Theme.text)
                                 .lineLimit(1).truncationMode(.middle).help(url)
                             Button(copied ? "복사됨" : "복사") {
                                 NSPasteboard.general.clearContents()
@@ -36,7 +36,7 @@ struct SettingsView: View {
                             .buttonStyle(.baton(.onCard, .small))
                         }
                     } else {
-                        Text("다른 맥에서 접속할 주소를 찾지 못했어요").typo(.caption).foregroundStyle(Theme.sub)
+                        Text("접속 주소를 찾지 못했어요").typo(.caption).foregroundStyle(Theme.sub)
                     }
                 }
             }

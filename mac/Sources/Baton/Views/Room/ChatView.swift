@@ -274,20 +274,16 @@ struct ChatView: View {
     }
 }
 
-/// 채팅 아래 가운데 동그란 버튼. 작업 중이면 움직이는 점 세 개, 마우스를 올리거나 작업 중이 아니면 ↓
+/// 채팅 아래 가운데 동그란 버튼 ↓. 작업 중이면 화살표 아래에 작은 점 세 개가 움직인다(메뉴 "…"처럼 보이지 않게 화살표는 늘 보인다)
 private struct JumpToBottomButton: View {
     let working: Bool
     let action: () -> Void
-    @Local private var hover = false
 
     var body: some View {
         Button(action: action) {
-            Group {
-                if working && !hover {
-                    PulseDots(size: 4, spacing: 3)
-                } else {
-                    Image(systemName: "arrow.down").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text)
-                }
+            VStack(spacing: 2) {
+                Image(systemName: "arrow.down").font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.text)
+                if working { PulseDots(size: 3, spacing: 2) }
             }
             .frame(width: 34, height: 34)
             .background(Circle().fill(Theme.card))
@@ -295,7 +291,6 @@ private struct JumpToBottomButton: View {
             .contentShape(Circle())
         }
         .buttonStyle(.plain)
-        .onHover { hover = $0 }
         .help("맨 아래로")
         .accessibilityLabel("맨 아래로")
     }

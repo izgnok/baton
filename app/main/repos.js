@@ -192,8 +192,8 @@ export function createRepos(ctx) {
       // 원본 폴더를 옮겨 사본이 깨졌으면 고쳐 보고, 그래도 못 읽으면 "올리지 않은 변경"이라고 하지 않고 읽지 못했다고 알린다
       let s = await read().catch(() => null);
       if (!s && await repairWorktree({ sourcePath, worktreePath: wt })) s = await read().catch(() => null);
-      if (!s) throw Object.assign(new Error('이 맥 사본을 읽지 못했어요(원본 폴더를 옮겼거나 사본이 깨졌을 수 있어요). 사본 폴더를 직접 확인해 주세요'), { reason: 'FAILED' });
-      if (last ? !s.same : !s.empty) throw Object.assign(new Error('이 맥 사본에 서버에 올리지 않은 변경이 있어요. 먼저 실행을 한 번 더 하거나 push 해 주세요'), { reason: 'DIRTY' });
+      if (!s) throw Object.assign(new Error('이 PC 사본을 읽지 못했어요(원본 폴더를 옮겼거나 사본이 깨졌을 수 있어요). 사본 폴더를 직접 확인해 주세요'), { reason: 'FAILED' });
+      if (last ? !s.same : !s.empty) throw Object.assign(new Error('이 PC 사본에 서버에 올리지 않은 변경이 있어요. 먼저 실행을 한 번 더 하거나 push 해 주세요'), { reason: 'DIRTY' });
     }
     await discardWorktree({ sourcePath: ctx.config.rooms[roomId]?.repos?.[repoId], worktreePath: wt });
     setApplied(roomId, repoId, null);

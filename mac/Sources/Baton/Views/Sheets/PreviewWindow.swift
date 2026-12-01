@@ -289,7 +289,7 @@ struct PreviewView: View {
         .padding(20)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Theme.bg)
-        .overlay(alignment: .bottom) { ToastHost(model: state.toasts) }
+        .overlay(alignment: .top) { ToastHost(model: state.toasts) }
         .environment(\.openURL, OpenURLAction { url in
             MainActor.assumeIsolated { MacActions.openURL(url) }
             return .handled

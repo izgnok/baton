@@ -99,9 +99,9 @@ public struct BackgroundTask: Equatable, Sendable, Identifiable {
     /// "진행 중"·"끝남"·"멈춤"·"실패"
     public var statusLabel: String {
         switch status {
-        case .running: "진행 중"
-        case .completed: "끝남"
-        case .stopped: "멈춤"
+        case .running: "실행 중"
+        case .completed: "완료"
+        case .stopped: "중단됨"
         case .failed: "실패"
         }
     }
@@ -161,12 +161,12 @@ public enum BackgroundTasks {
         return running + lastEnded
     }
 
-    /// 답 나누기 공지: "백그라운드 작업 끝남 · 이름"(멈춤·실패는 그 말로)
+    /// 답 나누기 공지: "백그라운드 작업 완료 · 이름"(중단됨·실패는 그 말로)
     public static func noticeText(name: String, status: BackgroundTask.Status) -> String {
         let verb = switch status {
-        case .stopped: "멈춤"
+        case .stopped: "중단됨"
         case .failed: "실패"
-        default: "끝남"
+        default: "완료"
         }
         return name.isEmpty ? "백그라운드 작업 \(verb)" : "백그라운드 작업 \(verb) · \(name)"
     }

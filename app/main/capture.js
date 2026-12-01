@@ -338,11 +338,11 @@ export async function startCapture(outDir) {
 
     // 사이드바 배치: 고정 1개, 카테고리 2개(하나는 접힘), 분류 안 됨 1개
     const place = (r, pinned, categoryId, position) => handlers.placeRoom({ roomId: r.id, pinned, categoryId, position });
-    const catWork = await handlers.createCategory({ name: '채용 플랫폼' });
+    const catWork = await handlers.createCategory({ name: '웹 서비스' });
     const catMine = await handlers.createCategory({ name: '개인' });
     await place(room, true, null, 1);
-    await place(await handlers.createRoom({ name: 'insight 정리' }), false, catWork.id, 1);
-    await place(await handlers.createRoom({ name: 'VOC 대응' }), false, catWork.id, 2);
+    await place(await handlers.createRoom({ name: 'API 정리' }), false, catWork.id, 1);
+    await place(await handlers.createRoom({ name: '고객 문의' }), false, catWork.id, 2);
     await place(await handlers.createRoom({ name: '개인 메모' }), false, catMine.id, 1);
     await handlers.updateCategory({ id: catMine.id, collapsed: true });
     await handlers.createRoom({ name: '테스트' });

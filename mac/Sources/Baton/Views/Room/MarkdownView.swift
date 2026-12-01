@@ -132,7 +132,7 @@ struct CodeBlockView: View {
                     SelectableText(text: Self.attributed(text), wraps: false)
                 } else {
                     Text(text.isEmpty ? " " : text)
-                        .font(.system(size: 12, design: .monospaced))
+                        .typo(.code)
                         .lineSpacing(18 - 14.3) // 12px 고정폭의 글자 높이(약 14.3) 위에 줄 높이 18
                         .foregroundStyle(Theme.text)
                         .fixedSize(horizontal: true, vertical: true)

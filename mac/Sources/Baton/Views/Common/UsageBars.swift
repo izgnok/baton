@@ -42,7 +42,7 @@ struct UsageBars: View {
                     refreshButton
                 }
             }
-            .frame(width: 260, alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 
@@ -55,7 +55,7 @@ struct UsageBars: View {
             } label: {
                 Group {
                     if refreshing { ProgressView().controlSize(.mini) }
-                    else { Image(systemName: "arrow.clockwise").font(.system(size: 11, weight: .semibold)) }
+                    else { Image(systemName: "arrow.clockwise").font(.system(size: 12, weight: .semibold)) }
                 }
                 .frame(width: 20, height: 20)
                 .foregroundStyle(Theme.sub)

@@ -52,7 +52,7 @@ extension AppModel {
             Task { @MainActor in self?.coreExited(c, status) }
         }
         do { try c.start() } catch {
-            coreMessage = "코어를 시작하지 못했어요"
+            coreMessage = "앱을 시작하지 못했어요"
             coreDown = true
             return
         }
@@ -124,7 +124,7 @@ extension AppModel {
         switch error as? CoreError {
         case .remote(let code): Format.errorText(code)
         case .timeout: "응답이 없어요. 잠시 뒤 다시 해 주세요"
-        default: "앱 코어와 연결이 끊겨 있어요"
+        default: "앱 내부 연결이 끊겼어요"
         }
     }
 
@@ -165,7 +165,7 @@ extension AppModel {
             if r.isQuestion {
                 questions.append(r)
                 // 다른 방을 보고 있으면 알린다(카드는 그 방 채팅 안에 있다)
-                if currentRoom?.roomId != r.roomId { toast("‘\(r.roomId.flatMap { roomNames[$0] } ?? "방")’에서 Claude가 질문했어요") }
+                if currentRoom?.roomId != r.roomId { toast("\(r.roomId.flatMap { roomNames[$0] } ?? "방")에서 Claude가 질문했어요") }
             } else {
                 approvals.append(r)
                 approvalPresenter.sync(self)
@@ -190,9 +190,9 @@ extension AppModel {
             // Claude Code 자동 업데이트 결과
             if p["updated"]?.bool == true {
                 let v = p["after"]?.string ?? ""
-                toast(p["reason"]?.string == "outdated" ? "Claude Code를 \(v)으로 업데이트했어요. 다시 보내 주세요" : "Claude Code를 \(v)으로 업데이트했어요")
+                toast(p["reason"]?.string == "outdated" ? "Claude Code를 \(v) 버전으로 업데이트했어요. 다시 보내 주세요" : "Claude Code를 \(v) 버전으로 업데이트했어요")
             } else if p["reason"]?.string == "outdated" {
-                toast(p["ok"]?.bool == true ? "Claude Code가 이미 최신이에요. 다시 보내 주세요" : "Claude Code를 업데이트하지 못했어요. 터미널에서 claude update 를 실행해 주세요")
+                toast(p["ok"]?.bool == true ? "Claude Code가 이미 최신이에요. 다시 보내 주세요" : "Claude Code를 업데이트하지 못했어요. 터미널에서 claude update를 실행해 주세요")
             }
         case "relaunch":
             MacActions.relaunch()

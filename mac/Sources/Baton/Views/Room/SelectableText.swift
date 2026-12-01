@@ -20,6 +20,8 @@ struct SelectableText: NSViewRepresentable {
     /// true: 글 폭만큼만 차지한다(말풍선)
     var hug = false
     var linkColor: Color = Theme.accentText
+    /// 고른 범위 바탕. nil 이면 포인트 색 옅게(진녹 말풍선 위에서는 글자색 옅게 넘긴다)
+    var selectionFill: Color? = nil
     @Environment(RoomModel.self) private var room: RoomModel?
     @Environment(\.selKey) private var key
     @Environment(\.openURL) private var openURL
@@ -51,6 +53,7 @@ struct SelectableText: NSViewRepresentable {
     private func update(_ tv: PickTextView) {
         let open = openURL
         tv.onOpen = { open($0) }
+        tv.selectionFill = selectionFill ?? Theme.accent.opacity(0.25)
         tv.attach(selection: room?.selection, key: key)
     }
 
@@ -82,6 +85,7 @@ struct SelectableText: NSViewRepresentable {
 /// 두 번 누르면 단어, 세 번 누르면 문단. 놓으면 마우스 자리 위에 [인용]·[사이드 채팅에서 질문] 메뉴
 final class PickTextView: NSTextView {
     var onOpen: ((URL) -> Void)?
+    var selectionFill: Color = Theme.accent.opacity(0.25)
     private(set) weak var selection: ChatSelection?
     private(set) var key: SelKey?
     /// 폭(×2) → 잰 크기. 줄바꿈 없는 조각은 -1
@@ -220,7 +224,7 @@ final class PickTextView: NSTextView {
         guard let storage = textStorage, let lm = layoutManager, let tc = textContainer else { return }
         let origin = textContainerOrigin
         if let selection, let key, let r = selection.range(of: key, length: storage.length) {
-            (window?.isKeyWindow == true ? NSColor.selectedTextBackgroundColor : NSColor.unemphasizedSelectedTextBackgroundColor).setFill()
+            (window?.isKeyWindow == true ? NSColor(selectionFill) : NSColor.unemphasizedSelectedTextBackgroundColor).setFill()
             let glyphs = lm.glyphRange(forCharacterRange: r, actualCharacterRange: nil)
             lm.enumerateEnclosingRects(forGlyphRange: glyphs, withinSelectedGlyphRange: glyphs, in: tc) { box, _ in
                 box.offsetBy(dx: origin.x, dy: origin.y).fill()

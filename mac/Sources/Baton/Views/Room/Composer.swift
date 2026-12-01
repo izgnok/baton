@@ -91,8 +91,8 @@ struct Composer: View {
             .overlay(RoundedRectangle(cornerRadius: Theme.radius).strokeBorder(Theme.line, lineWidth: 1))
             .overlay(alignment: .topTrailing) {
                 Button { cm.removeAttachment(a.id) } label: {
-                    Image(systemName: "xmark").font(.system(size: 8, weight: .bold)).foregroundStyle(.white)
-                        .frame(width: 16, height: 16).background(Circle().fill(.black.opacity(0.6))).contentShape(Circle())
+                    Image(systemName: "xmark").font(.system(size: 10, weight: .semibold)).foregroundStyle(Theme.bg)
+                        .frame(width: 16, height: 16).background(Circle().fill(Theme.text.opacity(0.7))).contentShape(Circle())
                 }
                 .buttonStyle(.plain)
                 .padding(3)
@@ -106,11 +106,11 @@ struct Composer: View {
 
     private func fileChip(_ a: Attachment) -> some View {
         HStack(spacing: 6) {
-            Image(systemName: "paperclip").font(.system(size: 11)).foregroundStyle(Theme.sub)
+            Image(systemName: "paperclip").font(.system(size: 12)).foregroundStyle(Theme.sub)
             Text(a.name).typo(.caption).foregroundStyle(Theme.text)
                 .lineLimit(1).truncationMode(.middle).frame(maxWidth: 220).help(a.name)
             Button { cm.removeAttachment(a.id) } label: {
-                Image(systemName: "xmark").font(.system(size: 9, weight: .bold)).foregroundStyle(Theme.sub)
+                Image(systemName: "xmark").font(.system(size: 10, weight: .semibold)).foregroundStyle(Theme.sub)
                     .frame(width: 16, height: 16).contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -123,28 +123,12 @@ struct Composer: View {
     }
 
     private var attachButton: some View {
-        Button { cm.pickFiles() } label: {
-            Image(systemName: "paperclip").font(.system(size: 15)).foregroundStyle(Theme.sub)
-                .frame(width: 36, height: 36)
-                .background(RoundedRectangle(cornerRadius: Theme.radius).fill(Theme.card))
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .disabled(cm.sending)
-        .help("파일 첨부 (여기에 끌어다 놓거나 ⌘V 로 이미지를 붙여넣어도 돼요)")
-        .accessibilityLabel("파일 첨부")
+        IconButton(icon: "paperclip", label: "파일 첨부", iconSize: 15, box: 36, filled: true) { cm.pickFiles() }
+            .disabled(cm.sending)
     }
 
     private var toolsButton: some View {
-        Button { toolsOpen.toggle() } label: {
-            Image(systemName: "puzzlepiece.extension").font(.system(size: 15)).foregroundStyle(Theme.sub)
-                .frame(width: 36, height: 36)
-                .background(RoundedRectangle(cornerRadius: Theme.radius).fill(Theme.card))
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .help("이 방에서 쓸 내 도구")
-        .accessibilityLabel("이 방에서 쓸 내 도구")
+        IconButton(icon: "puzzlepiece.extension", label: "이 방에서 쓸 내 도구", iconSize: 15, box: 36, filled: true) { toolsOpen.toggle() }
         .popover(isPresented: $toolsOpen, arrowEdge: .top) { ToolsPopover(tools: model.tools) }
     }
 
@@ -184,7 +168,7 @@ struct Composer: View {
                 title: compact ? Self.dropPrefix(permissionTitle, "권한 ") : permissionTitle,
                 options: ComposerText.permissionModes.map { ($0.value, ComposerText.permissionItem($0)) },
                 current: model.myPermission,
-                help: "권한 · 이 방, 내 요청에만 적용돼요",
+                help: "권한",
                 onPick: { mode in
                     if mode == ComposerText.bypassPermission, model.myPermission != mode { confirmBypass = true } else { model.savePermission(mode) }
                 })
@@ -210,7 +194,7 @@ struct Composer: View {
             .frame(maxWidth: .infinity) // 띄어쓰기 없는 긴 글이 창을 옆으로 밀지 않게
             .frame(height: cm.fieldHeight)
             .background(RoundedRectangle(cornerRadius: Theme.radius).fill(Theme.card))
-            .overlay(RoundedRectangle(cornerRadius: Theme.radius).strokeBorder(cm.focused || cm.dropTargeted ? Theme.accent : .clear, lineWidth: 2))
+            .overlay(RoundedRectangle(cornerRadius: Theme.radius).strokeBorder(cm.focused || cm.dropTargeted ? Theme.accent : Theme.line, lineWidth: cm.focused || cm.dropTargeted ? 2 : 1))
             .overlay(alignment: .leading) { PlaceholderOverlay(cm: cm) }
     }
 }
@@ -254,7 +238,7 @@ private struct ModeSwitch: View {
         .padding(2)
         .background(RoundedRectangle(cornerRadius: Theme.radius).fill(Theme.card))
         .fixedSize()
-        .help("입력창에서 Tab 키로 바꿔요")
+        .help("Tab으로 전환")
     }
 }
 

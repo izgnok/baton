@@ -25,7 +25,7 @@ import Testing
 
     @Test func texts() {
         #expect(ServerHostText.foreignText(port: 4399) == "이미 4399에서 서버가 돌고 있어요")
-        #expect(ServerHostText.statusText(.off, port: 4310) == "꺼져 있어요")
+        #expect(ServerHostText.statusText(.off, port: 4310) == "서버가 꺼져 있어요")
         #expect(ServerHostText.statusText(.foreign, port: 4310) == "이미 4310에서 서버가 돌고 있어요")
         #expect(ServerHostText.failedToast(logPath: "~/.baton/server.log").hasSuffix("server.log에 있어요"))
     }

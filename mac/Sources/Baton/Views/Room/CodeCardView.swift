@@ -5,7 +5,7 @@ struct CodeCardView: View {
     let card: CodeResult
 
     private var head: String {
-        "커밋 전 변경 · \(card.name) · 파일 \(card.files.count)개" + (card.ahead > 0 ? " · 올리지 않은 커밋 \(card.ahead)개" : "")
+        "커밋 안 한 변경 · \(card.name) · 파일 \(card.files.count)개" + (card.ahead > 0 ? " · push 안 한 커밋 \(card.ahead)개" : "")
     }
 
     var body: some View {
@@ -46,7 +46,7 @@ struct CodeCardView: View {
             Text(glyph).foregroundStyle(color).frame(width: 24, alignment: .leading).help(tip)
             Text(ToolText.shortPath(f.path)).lineLimit(1).truncationMode(.middle).foregroundStyle(Theme.text).help(f.path)
         }
-        .font(.system(size: 12, design: .monospaced))
+        .typo(.code)
     }
 }
 
@@ -81,12 +81,12 @@ struct DiffView: View {
             ZStack(alignment: .topLeading) {
                 Color.clear.frame(height: 0).containerRelativeFrame(.horizontal) // 가로는 스크롤 영역 폭 이상으로
                 // LazyVStack 폭은 지금 만들어진 줄 중 가장 긴 줄로 정해진다 → 가장 긴 줄 폭을 미리 잡아 스크롤 중 폭이 늘지 않게
-                Text(longest).font(.system(size: 12, design: .monospaced)).lineLimit(1).fixedSize()
+                Text(longest).typo(.code).lineLimit(1).fixedSize()
                     .padding(.horizontal, 12).frame(height: 0).hidden()
                 LazyVStack(alignment: .leading, spacing: 0) {
                     ForEach(Array(lines.enumerated()), id: \.offset) { _, l in
                         Text(l.isEmpty ? " " : l)
-                            .font(.system(size: 12, design: .monospaced)).foregroundStyle(color(l))
+                            .typo(.code).foregroundStyle(color(l))
                             .lineLimit(1).fixedSize(horizontal: true, vertical: false)
                             .padding(.horizontal, 12)
                             .frame(maxWidth: .infinity, minHeight: 18, alignment: .leading)

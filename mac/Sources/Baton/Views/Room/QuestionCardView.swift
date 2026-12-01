@@ -40,7 +40,7 @@ struct QuestionCardView: View {
                 }
             }
         }
-        .padding(14)
+        .padding(.horizontal, 16).padding(.vertical, 12)
         .frame(maxWidth: .infinity, alignment: .leading)
         .boxed()
         .onAppear { if choices.count != qs.count { choices = Array(repeating: AskChoice(), count: qs.count) } }
@@ -60,9 +60,7 @@ struct QuestionCardView: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
                 if !q.header.isEmpty {
-                    Text(q.header).typo(.captionStrong).foregroundStyle(Theme.sub)
-                        .padding(.horizontal, 6).padding(.vertical, 2)
-                        .background(RoundedRectangle(cornerRadius: Theme.radius).fill(Theme.card))
+                    Badge(text: q.header)
                 }
                 if q.multiSelect { Text("여러 개 고를 수 있어요").typo(.caption).foregroundStyle(Theme.sub) }
             }
@@ -76,9 +74,7 @@ struct QuestionCardView: View {
                             HStack(spacing: 6) {
                                 Text(o.name).typo(.uiStrong).foregroundStyle(Theme.text)
                                 if o.recommended {
-                                    Text("추천").typo(.caption).foregroundStyle(Theme.accentText)
-                                        .padding(.horizontal, 5).padding(.vertical, 1)
-                                        .background(RoundedRectangle(cornerRadius: Theme.radius).fill(Theme.accentSoft))
+                                    Badge(text: "추천", tone: .accent)
                                 }
                             }
                             if !o.description.isEmpty {
@@ -102,7 +98,6 @@ struct QuestionCardView: View {
                 }
             }
         }
-        .opacity(enabled ? 1 : 0.75)
     }
 
     /// 선택지 한 줄: 동그라미(하나)·네모(여러 개) + 내용. 답을 기다릴 때만 누를 수 있다
@@ -119,6 +114,6 @@ struct QuestionCardView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .disabled(!enabled)
+        .allowsHitTesting(enabled) // 답이 끝난 카드는 흐리게 하지 않고 눌림만 막는다
     }
 }

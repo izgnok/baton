@@ -6,11 +6,11 @@ struct NeedNodeView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text("Node가 필요해요").typo(.title).foregroundStyle(Theme.text)
-            Text("이 앱은 Node.js로 만든 코어와 함께 돌아가요. 설치한 뒤 다시 확인해 주세요")
+            Text("Node.js가 필요해요").typo(.title).foregroundStyle(Theme.text)
+            Text("Node.js를 설치한 뒤 다시 확인해 주세요")
                 .typo(.ui).foregroundStyle(Theme.sub).padding(.top, 8)
             Text("brew install node")
-                .font(.system(size: 13, design: .monospaced)).foregroundStyle(Theme.text)
+                .typo(.code).foregroundStyle(Theme.text)
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .card()

@@ -22,7 +22,7 @@ struct LoginView: View {
     var body: some View {
         VStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 0) {
-                Text("Baton").typo(.title).foregroundStyle(Theme.text)
+                Text("Baton").typo(.brand).foregroundStyle(Theme.text)
                 Text("팀원과 한 방에서 채팅하고 Claude에게 일을 맡겨요")
                     .typo(.ui).foregroundStyle(Theme.sub).lineLimit(1).padding(.top, 4)
 
@@ -66,15 +66,19 @@ struct LoginView: View {
                     error = ""
                 }
                 .buttonStyle(.text)
-                .frame(maxWidth: .infinity)
+                .padding(.leading, -6) // 텍스트 버튼 안쪽 여백만큼 당겨 폼 왼쪽 선에 맞춘다
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.top, 8)
+
+                // 덜 중요한 설정이라 구분선으로 떼어 둔다
+                Rectangle().fill(Theme.line).frame(height: 1).padding(.top, 24)
 
                 field("서버 주소") {
                     TextField("", text: $server)
                         .focused($focus, equals: .server)
                         .inputBox(focused: focus == .server)
                 }
-                .padding(.top, 32)
+                .padding(.top, 16)
             }
             .frame(width: 360)
             .padding(.top, 96)
