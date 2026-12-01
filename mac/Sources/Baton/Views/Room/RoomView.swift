@@ -10,9 +10,13 @@ struct RoomView: View {
 
     static let tabs = [("repos", "레포"), ("shared", "공유 파일"), ("members", "참여자")]
 
+    /// 떠 있는 방에 탭만 다른 화면으로 바뀐 경우(캡처)에 나타날 때 적용할 탭
+    private let tabOnAppear: String?
+
     init(app: AppModel, id: Int, tab: String, preview: String? = nil) {
         self.app = app
         initialPreview = preview
+        tabOnAppear = app.isShowing(id) ? tab : nil
         _model = State(initialValue: app.roomModel(id, tab: tab))
     }
 
@@ -47,6 +51,7 @@ struct RoomView: View {
         .onAppear {
             model.shownViews += 1
             app.currentRoom = model
+            if let t = tabOnAppear, model.tab != t { model.tab = t }
         }
         .task {
             await model.start()

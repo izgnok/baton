@@ -369,7 +369,6 @@ final class RoomModel {
     // MARK: 불러오기
 
     func start() async {
-        _ = app.takeRoomEvents(roomId) // 지금 읽는 서버 상태보다 오래된 알림은 버린다
         if loaded {
             // 기억한 방: 미뤄 둔 묶기를 하고 바로 보여 준 뒤, 뒤에서 최신 기록으로 맞춘다
             if needsRebuild { needsRebuild = false; rebuild() }

@@ -59,10 +59,7 @@ struct BackgroundPanel: View {
                             .lineLimit(1).truncationMode(.tail).help(t.title)
                         Spacer(minLength: 4)
                         if t.running {
-                            TimelineView(.periodic(from: .now, by: 1)) { ctx in
-                                Text(RunProgress.elapsedText(Int(ctx.date.timeIntervalSince1970 - t.startedAt / 1000)))
-                                    .typo(.caption).foregroundStyle(Theme.sub).lineLimit(1).fixedSize()
-                            }
+                            ElapsedLabel(since: t.startedAt, size: Typo.caption.size).fixedSize()
                         }
                     }
                     .frame(height: 24).contentShape(Rectangle())

@@ -1,4 +1,5 @@
 import AppKit
+import ImageIO
 import Observation
 
 /// 입력창 상태: 글·보낼 대상·자동완성. 글의 진짜 주인은 입력칸(NSTextView)이고,
@@ -11,28 +12,37 @@ struct Attachment: Identifiable, Equatable {
     let source: Source
     /// 공유 폴더에 올려 둔 경로(`inputs/a.png`). 올린 뒤 보내기가 실패해 다시 보낼 때 또 올리지 않는다
     var uploaded: String?
-    /// 이미지면 칩 대신 보일 미리보기(만들 때 한 번 줄여 둔다)
-    let thumb: NSImage?
+    /// 이미지 첨부인지(이미지 데이터이거나 이미지 확장자). 미리보기를 만들지 못하면 false 로 돌아가 파일 칩으로 보인다
+    var isImage: Bool
+    /// 이미지면 칩 대신 보일 미리보기. 만들어지기 전엔 nil(자리표시를 보인다) — 긴 변 320px 로 백그라운드에서 만들어 채운다
+    var thumb: NSImage?
 
     init(name: String, source: Source) {
         self.name = name
         self.source = source
-        thumb = Self.thumbnail(source)
+        switch source {
+        case .image: isImage = true
+        case .file(let u): isImage = Self.imageExts.contains(u.pathExtension.lowercased())
+        }
     }
 
     private static let imageExts: Set<String> = ["png", "jpg", "jpeg", "gif", "heic", "heif", "webp", "tiff", "tif", "bmp"]
 
-    /// 긴 변 160px 로 줄인 미리보기. 이미지가 아니거나 못 읽으면 nil
-    private static func thumbnail(_ source: Source) -> NSImage? {
-        let img: NSImage?
+    /// 긴 변 320px 로 줄인 미리보기(EXIF 회전 반영). 원본 전체를 디코딩하지 않는다. 못 읽으면 nil
+    nonisolated static func makeThumbnail(_ source: Source) -> NSImage? {
+        let src: CGImageSource?
         switch source {
-        case .image(let d): img = NSImage(data: d)
-        case .file(let u): img = imageExts.contains(u.pathExtension.lowercased()) ? NSImage(contentsOf: u) : nil
+        case .image(let d): src = CGImageSourceCreateWithData(d as CFData, nil)
+        case .file(let u): src = CGImageSourceCreateWithURL(u as CFURL, nil)
         }
-        guard let img, img.size.width > 0, img.size.height > 0 else { return nil }
-        let k = min(1, 160 / max(img.size.width, img.size.height))
-        let size = NSSize(width: img.size.width * k, height: img.size.height * k)
-        return NSImage(size: size, flipped: false) { r in img.draw(in: r); return true }
+        let opts: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceThumbnailMaxPixelSize: 320,
+        ]
+        guard let src, let cg = CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary) else { return nil }
+        return NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
     }
 }
 
@@ -73,6 +83,10 @@ final class ComposerModel {
     @ObservationIgnored private var seq = 0
     @ObservationIgnored private var skillsTask: Task<[Complete.Skill], Never>?
     @ObservationIgnored private var sharedPaths: [String]?
+    /// 지금 @ 후보의 세 갈래. 늦게 도착한 갈래가 먼저 온 갈래를 지우지 않게 합쳐 보인다
+    @ObservationIgnored private var mention: (members: [Complete.Suggestion], shared: [Complete.Suggestion], repo: [Complete.Suggestion]) = ([], [], [])
+    /// 진행 중인 공유 목록 요청. 글자마다 겹쳐 나가지 않게 하나를 같이 기다린다
+    @ObservationIgnored private var sharedTask: Task<[String]?, Never>?
     @ObservationIgnored private var repoTask: Task<Void, Never>?
     /// 보내기를 취소하면 올라간다. 돌아온 Task 는 자기 번호가 아니면 아무것도 하지 않는다
     @ObservationIgnored private var sendGen = 0
@@ -102,7 +116,7 @@ final class ComposerModel {
             let v = try? url.resourceValues(forKeys: [.isDirectoryKey, .fileSizeKey])
             if v?.isDirectory == true { app.toast(Format.errorText("NOT_A_FILE")); continue }
             if (v?.fileSize ?? 0) > Complete.maxAttachBytes { app.toast(Complete.tooLargeText); continue }
-            attachments.append(Attachment(name: url.lastPathComponent, source: .file(url)))
+            add(Attachment(name: url.lastPathComponent, source: .file(url)))
         }
         focusSerial += 1
     }
@@ -110,7 +124,19 @@ final class ComposerModel {
     /// 클립보드 이미지(png)를 첨부 목록에 넣는다. 이름은 올릴 때 정해진다
     func addImage(_ png: Data) {
         guard png.count <= Complete.maxAttachBytes else { return app.toast(Complete.tooLargeText) }
-        attachments.append(Attachment(name: "붙여넣은 이미지", source: .image(png)))
+        add(Attachment(name: "붙여넣은 이미지", source: .image(png)))
+    }
+
+    /// 목록에 넣고, 이미지면 미리보기를 뒤에서 만들어 채운다(메인에서 원본을 디코딩하면 큰 사진에서 멈춘다)
+    private func add(_ a: Attachment) {
+        attachments.append(a)
+        guard a.isImage else { return }
+        let id = a.id, source = a.source
+        Task {
+            let t = await Task.detached(priority: .userInitiated) { Attachment.makeThumbnail(source) }.value
+            guard let i = attachments.firstIndex(where: { $0.id == id }) else { return }
+            if let t { attachments[i].thumb = t } else { attachments[i].isImage = false }
+        }
     }
 
     func removeAttachment(_ id: Attachment.ID) { attachments.removeAll { $0.id == id } }
@@ -170,7 +196,7 @@ final class ComposerModel {
         if mode == .human { setMode(.claude) } else { focusSerial += 1 }
     }
 
-    func invalidateShared() { sharedPaths = nil }
+    func invalidateShared() { sharedPaths = nil; sharedTask = nil }
 
     func blurred() {
         Task {
@@ -203,22 +229,29 @@ final class ComposerModel {
                 show(Complete.slashSuggestions(skills: skills, query: t.query))
             }
         case .mention:
-            // 멤버·공유 파일은 바로, 레포 파일은 입력을 멈춘 뒤 찾는다
-            let members = Complete.memberSuggestions(names: room?.memberNames ?? [], query: t.query)
+            // 멤버는 바로, 공유 파일은 목록이 도착하면 합치고, 레포 파일은 입력을 멈춘 뒤 찾아 합친다
+            mention = (Complete.memberSuggestions(names: room?.memberNames ?? [], query: t.query), [], [])
+            showMention()
             Task {
                 let shared = Complete.sharedSuggestions(paths: await loadShared(), query: t.query)
                 guard mine == seq else { return }
-                show(Complete.mergeMentionItems(members: members, shared: shared))
-                guard !t.query.isEmpty else { return }
-                repoTask = Task {
-                    try? await Task.sleep(for: .milliseconds(200))
-                    guard !Task.isCancelled, mine == seq else { return }
-                    let files = await searchRepoFiles(t.query)
-                    guard !Task.isCancelled, mine == seq else { return }
-                    show(Complete.mergeMentionItems(members: members, shared: shared, repoFiles: files))
-                }
+                mention.shared = shared
+                showMention()
+            }
+            guard !t.query.isEmpty else { return }
+            repoTask = Task {
+                try? await Task.sleep(for: .milliseconds(200))
+                guard !Task.isCancelled, mine == seq else { return }
+                let files = await searchRepoFiles(t.query)
+                guard !Task.isCancelled, mine == seq else { return }
+                mention.repo = files
+                showMention()
             }
         }
+    }
+
+    private func showMention() {
+        show(Complete.mergeMentionItems(members: mention.members, shared: mention.shared, repoFiles: mention.repo))
     }
 
     private func show(_ list: [Complete.Suggestion]) {
@@ -242,10 +275,20 @@ final class ComposerModel {
 
     private func loadShared() async -> [String] {
         if let sharedPaths { return sharedPaths }
-        guard let j = try? await app.call("listShared", .object(["roomId": .number(Double(roomId))]), toast: false) else { return [] }
-        let paths = (j.array ?? []).compactMap { $0["path"]?.string }
-        sharedPaths = paths
-        return paths
+        if sharedTask == nil {
+            // 동기화를 기다리지 않고 매니페스트만 읽는 명령. 코어에 없거나 실패하면 nil → 빈 목록
+            sharedTask = Task {
+                guard let j = try? await app.call("listSharedManifest", .object(["roomId": .number(Double(roomId))]), toast: false) else { return nil }
+                return (j.array ?? []).compactMap { $0["path"]?.string }
+            }
+        }
+        guard let t = sharedTask else { return [] }
+        let paths = await t.value
+        if sharedTask == t { // 기다리는 사이 invalidateShared 로 비워졌으면 옛 값을 캐시하지 않는다
+            sharedTask = nil
+            if let paths { sharedPaths = paths }
+        }
+        return paths ?? []
     }
 
     private func searchRepoFiles(_ query: String) async -> [Complete.Suggestion] {

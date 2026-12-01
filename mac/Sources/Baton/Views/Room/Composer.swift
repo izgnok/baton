@@ -73,16 +73,19 @@ struct Composer: View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
                 ForEach(cm.attachments) { a in
-                    if let t = a.thumb { thumbChip(a, t) } else { fileChip(a) }
+                    if let t = a.thumb { thumbChip(a, t) } else if a.isImage { thumbChip(a, nil) } else { fileChip(a) }
                 }
             }
         }
-        .frame(height: cm.attachments.contains { $0.thumb != nil } ? Self.thumbSize : 24)
+        .frame(height: cm.attachments.contains { $0.isImage } ? Self.thumbSize : 24)
     }
 
     /// 이미지 첨부: 미리보기 + 오른쪽 위 ✕
-    private func thumbChip(_ a: Attachment, _ t: NSImage) -> some View {
-        Image(nsImage: t).resizable().scaledToFill()
+    private func thumbChip(_ a: Attachment, _ t: NSImage?) -> some View {
+        Group {
+            if let t { Image(nsImage: t).resizable().scaledToFill() }
+            else { Image(systemName: "photo").font(.system(size: 18)).foregroundStyle(Theme.sub) } // 미리보기를 만드는 동안
+        }
             .frame(width: Self.thumbSize, height: Self.thumbSize).clipped()
             .clipShape(RoundedRectangle(cornerRadius: Theme.radius))
             .overlay(RoundedRectangle(cornerRadius: Theme.radius).strokeBorder(Theme.line, lineWidth: 1))

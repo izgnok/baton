@@ -279,14 +279,7 @@ private struct JumpToBottomButton: View {
         Button(action: action) {
             Group {
                 if working && !hover {
-                    TimelineView(.periodic(from: .now, by: 0.4)) { ctx in
-                        let on = Int(ctx.date.timeIntervalSinceReferenceDate / 0.4) % 3
-                        HStack(spacing: 3) {
-                            ForEach(0..<3, id: \.self) { i in
-                                Circle().fill(Theme.accent).frame(width: 4, height: 4).opacity(i == on ? 1 : 0.35)
-                            }
-                        }
-                    }
+                    PulseDots(size: 4, spacing: 3)
                 } else {
                     Image(systemName: "arrow.down").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text)
                 }

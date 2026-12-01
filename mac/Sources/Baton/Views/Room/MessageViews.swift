@@ -378,14 +378,7 @@ private struct OptionalBox: ViewModifier {
 
 /// 움직이는 점 세 개(작업 중 표시)
 struct WorkingDots: View {
-    var body: some View {
-        TimelineView(.periodic(from: .now, by: 0.4)) { ctx in
-            let on = Int(ctx.date.timeIntervalSinceReferenceDate / 0.4) % 3
-            HStack(spacing: 2) {
-                ForEach(0..<3, id: \.self) { i in Circle().fill(Theme.accent).frame(width: 4, height: 4).opacity(i == on ? 1 : 0.35) }
-            }
-        }
-    }
+    var body: some View { PulseDots(size: 4, spacing: 2) }
 }
 
 /// 지금 단계 한 줄 + 요청 시각부터 지난 시간(1초마다 갱신). 길이가 넘치면 값만 말줄임
@@ -393,19 +386,21 @@ struct ProgressLineView: View {
     let line: ProgressLine
 
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 1)) { ctx in
-            let sec = Int((ctx.date.timeIntervalSince1970 * 1000 - line.since) / 1000)
-            let tip = line.detail.isEmpty ? line.label : "\(line.label) · \(line.detail)"
-            HStack(spacing: 6) {
-                Text(line.detail.isEmpty ? line.label : "\(line.label) ·").fixedSize()
-                if !line.detail.isEmpty { Text(line.detail).lineLimit(1).truncationMode(.tail) }
-                Text((line.detail.isEmpty && line.label.hasSuffix("…") ? "" : "· ") + RunProgress.elapsedText(sec)).fixedSize()
+        let tip = line.detail.isEmpty ? line.label : "\(line.label) · \(line.detail)"
+        // 지난 시간은 ElapsedLabel 이 스스로 1초마다 바꾼다(SwiftUI 타이머는 창 전체 배치를 다시 돌린다)
+        HStack(spacing: 6) {
+            Text(line.detail.isEmpty ? line.label : "\(line.label) ·").fixedSize()
+            if !line.detail.isEmpty { Text(line.detail).lineLimit(1).truncationMode(.tail) }
+            HStack(spacing: 0) {
+                if !(line.detail.isEmpty && line.label.hasSuffix("…")) { Text("· ") }
+                ElapsedLabel(since: line.since, size: Typo.ui.size)
             }
-            .typo(.ui).foregroundStyle(Theme.sub)
-            .padding(.horizontal, 12).padding(.vertical, 8)
-            .boxed()
-            .help(tip)
+            .fixedSize()
         }
+        .typo(.ui).foregroundStyle(Theme.sub)
+        .padding(.horizontal, 12).padding(.vertical, 8)
+        .boxed()
+        .help(tip)
     }
 }
 
@@ -610,11 +605,16 @@ struct CodeCardView: View {
 /// diff: 12/18 고정폭, 줄마다 색, 가로·세로 스크롤(최대 높이 320)
 struct DiffView: View {
     let diff: String
+    /// 줄 나누기와 가장 긴 줄은 만들 때 한 번만(body 마다 자르지 않는다)
+    private let lines: [String]
+    private let longest: String
 
-    private var lines: [String] {
+    init(diff: String) {
+        self.diff = diff
         var l = diff.components(separatedBy: "\n")
         if l.last == "" { l.removeLast() }
-        return l
+        lines = l
+        longest = l.max { $0.count < $1.count } ?? ""
     }
 
     private func fill(_ l: String) -> Color {
@@ -632,7 +632,10 @@ struct DiffView: View {
         ScrollView([.horizontal, .vertical]) {
             ZStack(alignment: .topLeading) {
                 Color.clear.frame(height: 0).containerRelativeFrame(.horizontal) // 가로는 스크롤 영역 폭 이상으로
-                VStack(alignment: .leading, spacing: 0) {
+                // LazyVStack 폭은 지금 만들어진 줄 중 가장 긴 줄로 정해진다 → 가장 긴 줄 폭을 미리 잡아 스크롤 중 폭이 늘지 않게
+                Text(longest).font(.system(size: 12, design: .monospaced)).lineLimit(1).fixedSize()
+                    .padding(.horizontal, 12).frame(height: 0).hidden()
+                LazyVStack(alignment: .leading, spacing: 0) {
                     ForEach(Array(lines.enumerated()), id: \.offset) { _, l in
                         Text(l.isEmpty ? " " : l)
                             .font(.system(size: 12, design: .monospaced)).foregroundStyle(color(l))
