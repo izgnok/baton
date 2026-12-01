@@ -125,10 +125,18 @@ async function alignTo(wt, parent, snap) {
   await git(wt, ['restore', '-q', `--source=${snap}`, '--worktree', '--', '.']);
 }
 
-/** 직접 고친 것이 있는가: 마지막으로 맞춘 상태(없으면 HEAD 의 깨끗한 상태)와 지금 작업 폴더가 다르면 true */
-async function locallyChanged(wt, lastApplied) {
+/**
+ * 직접 고친 것이 있는가: 마지막으로 맞춘 상태와 지금 작업 폴더가 다르면 true.
+ * 맞춘 상태가 없으면 base(예: origin/main)가 기준이다 — 커밋 안 한 변경이나 base 에 없는 커밋(사본에 직접 한 커밋)이 있으면 true.
+ * base 도 없으면 HEAD 의 깨끗한 상태와 비교한다
+ */
+async function locallyChanged(wt, lastApplied, base) {
   const tree = await stateTree(wt);
-  if (!lastApplied) return tree !== await rp(wt, 'HEAD^{tree}');
+  if (!lastApplied) {
+    if (tree !== await rp(wt, 'HEAD^{tree}')) return true;
+    if (!base) return false;
+    try { await git(wt, ['merge-base', '--is-ancestor', 'HEAD', base]); return false; } catch { return true; } // 앞서 가 있거나 base 를 모르면 안전한 쪽으로
+  }
   try {
     return tree !== await rp(wt, `${lastApplied}^{tree}`) || await rp(wt, 'HEAD') !== await rp(wt, `${lastApplied}^1`);
   } catch { return true; } // 마지막으로 맞춘 상태를 모르면 안전한 쪽으로
@@ -136,13 +144,13 @@ async function locallyChanged(wt, lastApplied) {
 
 /**
  * 조각들(seq 순)을 차례로 받아 마지막 스냅샷 S 로 사본을 맞춘다(HEAD = S^1 detached, 작업 폴더 = S, 인덱스 = HEAD)
- * files 는 이 맥이 아직 못 받은 조각부터 주면 된다(앞 조각은 이미 저장소에 있어야 함)
+ * files 는 이 맥이 아직 못 받은 조각부터 주면 된다(앞 조각은 이미 저장소에 있어야 함). base: 맞춘 상태가 없을 때 직접 고친 것을 가려내는 기준(origin/<기준 브랜치>)
  * U11: 직접 고친 것이 있으면 맞추지 않는다. MISSING_BASE: 조각이 기대는 커밋이 이 저장소에 없다(원격을 먼저 fetch, 빠진 조각)
  * @returns {Promise<{applied: true} | {applied: false, reason: 'LOCAL_CHANGES' | 'MISSING_BASE'}>}
  * @throws BAD_BUNDLE (마지막 조각에 snapshot 이 없음)
  */
-export async function applyParts({ worktree, files, snapshot: snap, lastApplied }) {
-  if (await locallyChanged(worktree, lastApplied)) return { applied: false, reason: 'LOCAL_CHANGES' };
+export async function applyParts({ worktree, files, snapshot: snap, lastApplied, base }) {
+  if (await locallyChanged(worktree, lastApplied, base)) return { applied: false, reason: 'LOCAL_CHANGES' };
   if (!await fetchParts(worktree, files, snap)) return { applied: false, reason: 'MISSING_BASE' };
   await alignTo(worktree, `${snap}^1`, snap);
   return { applied: true };
@@ -151,15 +159,16 @@ export async function applyParts({ worktree, files, snapshot: snap, lastApplied 
 /**
  * 직접 고친 이 맥의 상태와 서버의 새 스냅샷을 lastApplied 기준으로 3-way 합쳐 사본을 맞춘다
  * 합친 결과는 "원격 스냅샷의 커밋된 상태 + 그 위의 커밋 안 한 변경"이 된다(이 맥에서 직접 커밋한 것도 커밋 안 한 변경으로 들어간다)
- * 충돌이면 아무것도 바꾸지 않는다
+ * 충돌이면 아무것도 바꾸지 않는다. base: applyParts 와 같다
  * @returns {Promise<{ok: true, snapshot: string} | {ok: false, reason: 'CONFLICT' | 'MISSING_BASE'}>}
  */
-export async function mergeLocal({ worktree, remoteSnapshot, files, lastApplied }) {
+export async function mergeLocal({ worktree, remoteSnapshot, files, lastApplied, base }) {
   if (!await fetchParts(worktree, files, remoteSnapshot)) return { ok: false, reason: 'MISSING_BASE' };
   const local = (await snapshot({ worktree })).snapshot;
   let tree;
   try {
-    const baseCommit = lastApplied || await rp(worktree, 'HEAD');
+    // 맞춘 상태가 없으면 HEAD 와 base 의 공통 조상 — 사본에 직접 한 커밋이 기준에 묻혀 사라지지 않게(base 도 없으면 HEAD)
+    const baseCommit = lastApplied || (base && await git(worktree, ['merge-base', 'HEAD', base]).catch(() => '')) || await rp(worktree, 'HEAD');
     tree = (await git(worktree, ['merge-tree', '--write-tree', `--merge-base=${baseCommit}`, local, remoteSnapshot])).split('\n')[0];
   } catch (e) {
     if (e.code === 1) return { ok: false, reason: 'CONFLICT' };

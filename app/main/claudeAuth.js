@@ -20,13 +20,38 @@ export function claudeAuthStatus() {
   });
 }
 
-/** 공식 `claude auth login` 실행(브라우저 창). 끝날 때까지 기다린다 */
-export function claudeLogin() {
-  return new Promise((resolve, reject) => {
+let loginRun = null; // 진행 중인 로그인 {child, promise, end(error)}
+
+/**
+ * 공식 `claude auth login` 실행(브라우저 창). 끝날 때까지 기다린다. timeoutMs(기본 5분)를 넘기면 프로세스를 끝내고 LOGIN_TIMEOUT 으로 실패한다.
+ * 이미 진행 중이면 새로 띄우지 않고 그 로그인을 같이 기다린다. claudeLoginCancel 로 끝내면 CLAUDE_LOGIN_CANCELED
+ */
+export function claudeLogin({ timeoutMs = 5 * 60 * 1000 } = {}) {
+  if (loginRun) return loginRun.promise;
+  const run = {};
+  run.promise = new Promise((resolve, reject) => {
     const child = spawn(bin(), ['auth', 'login'], { stdio: 'ignore' });
-    child.on('error', () => reject(new Error('CLAUDE_NOT_FOUND')));
-    child.on('close', (code) => (code === 0 ? resolve() : reject(new Error('CLAUDE_LOGIN_FAILED'))));
-  });
+    run.child = child;
+    let timer = null;
+    let error = null; // 우리가 끝낸 사유
+    run.end = (code) => { error = code; child.kill(); };
+    timer = setTimeout(() => run.end('LOGIN_TIMEOUT'), timeoutMs);
+    child.on('error', () => { clearTimeout(timer); reject(new Error('CLAUDE_NOT_FOUND')); });
+    child.on('close', (code) => {
+      clearTimeout(timer);
+      if (error) reject(new Error(error));
+      else if (code === 0) resolve(); else reject(new Error('CLAUDE_LOGIN_FAILED'));
+    });
+  }).finally(() => { if (loginRun === run) loginRun = null; });
+  loginRun = run;
+  return run.promise;
+}
+
+/** 진행 중인 `claude auth login` 을 끝낸다(기다리던 claudeLogin 은 CLAUDE_LOGIN_CANCELED). 진행 중이 아니면 false */
+export function claudeLoginCancel() {
+  if (!loginRun) return false;
+  loginRun.end('CLAUDE_LOGIN_CANCELED');
+  return true;
 }
 
 // `claude --version` 출력의 앞 버전 숫자. 못 읽으면 null

@@ -46,6 +46,17 @@ async function isWorktree(dir) {
 }
 
 /**
+ * 사본 폴더가 있는데 worktree 가 아니면(원본 레포 폴더를 옮겨 사본의 .git 이 옛 위치를 가리킴) 새 원본에서 `git worktree repair <사본>` 으로 고친다
+ * @returns {Promise<boolean>} 쓸 수 있는 worktree 인가
+ */
+export async function repairWorktree({ sourcePath, worktreePath: wt }) {
+  if (await isWorktree(wt)) return true;
+  if (!sourcePath || !fs.existsSync(path.join(wt, '.git'))) return false;
+  await git(['-C', sourcePath, 'worktree', 'repair', wt]).catch(() => {});
+  return isWorktree(wt);
+}
+
+/**
  * 원본에서 origin/<branch> 를 받고, 사본(작업 폴더)이 없으면 그 커밋에서 detached 로 만든다. 있으면 건드리지 않는다
  * (사본을 서버 상태로 맞추는 일은 codeSync 가 한다)
  * 원격에서 받지 못해도 사본이 이미 있으면 그 사본을 쓰고 stale 로 알린다(없는 브랜치·사본 없음은 던진다)
@@ -60,10 +71,10 @@ export async function ensureWorktree({ sourcePath, worktreePath: wt, branch }) {
     const heads = await git(['-C', sourcePath, 'ls-remote', '--heads', 'origin', `refs/heads/${branch}`]).catch(() => null);
     if (heads !== '') console.error(`원격에서 받기 실패: ${sourcePath} ${branch}\n${e.message}`); // 인증·네트워크 원인은 이 stderr 로만 알 수 있다
     if (heads === '') throw new Error('BRANCH_NOT_ON_REMOTE');
-    if (await isWorktree(wt)) return { created: false, stale: true };
+    if (await repairWorktree({ sourcePath, worktreePath: wt })) return { created: false, stale: true };
     throw new Error('FETCH_FAILED');
   }
-  if (await isWorktree(wt)) return { created: false };
+  if (await repairWorktree({ sourcePath, worktreePath: wt })) return { created: false };
   try {
     fs.mkdirSync(path.dirname(wt), { recursive: true });
     await git(['-C', sourcePath, 'worktree', 'prune']); // 폴더만 지워진 옛 등록 정리

@@ -337,3 +337,60 @@ test('ensureWorktree 가 만든 사본을 syncRepoCode 가 그대로 이어 쓴�
   await A.sync(null);
   assert.equal(read(A.wt, 'keep.txt'), 'k\n');
 });
+
+test('A5: 맞춘 상태가 없는 사본에 직접 한 커밋은 다른 멤버의 코드가 올라와도 덮이지 않는다(합쳐서 남는다)', async () => {
+  const f = setup();
+  const A = f.mac('A');
+  const B = f.mac('B');
+  await A.sync();
+  await B.sync(); // B: 서버가 비어 있어 lastApplied 없음
+  write(B.wt, 'mine.txt', 'B 가 사본에 직접 커밋\n');
+  g(B.wt, 'add', 'mine.txt');
+  g(B.wt, 'commit', '-q', '-m', 'B direct');
+  assert.equal(status(B.wt), ''); // 작업 폴더는 깨끗하고 커밋만 있다
+  write(A.wt, 'from-a.txt', 'A 의 코드\n');
+  await A.push(null); // 다른 멤버가 올림
+
+  // 알림(background): 직접 한 커밋을 "직접 고친 것"으로 보고 합치지 않는다
+  const bg = await B.sync(null, { background: true });
+  assert.equal(bg.status, 'local_changes');
+  assert.equal(read(B.wt, 'mine.txt'), 'B 가 사본에 직접 커밋\n');
+  assert.equal(fs.existsSync(path.join(B.wt, 'from-a.txt')), false);
+
+  // 실행(foreground): 3-way 로 합친다 — 내 커밋 내용 + A 의 코드
+  const fg = await B.sync(null);
+  assert.equal(fg.status, 'ok');
+  assert.equal(fg.merged, true);
+  assert.equal(read(B.wt, 'mine.txt'), 'B 가 사본에 직접 커밋\n');
+  assert.equal(read(B.wt, 'from-a.txt'), 'A 의 코드\n');
+});
+
+test('A5: 직접 고친 게 없고 기준 브랜치만 앞서 있는 사본(맞춘 상태 없음)은 직접 고친 것으로 보지 않는다', async () => {
+  const f = setup();
+  const A = f.mac('A');
+  const B = f.mac('B');
+  await A.sync();
+  await B.sync(); // B 사본은 처음 기준 커밋
+  f.otherPush('upstream.txt', 'u\n'); // origin/release/1.0 이 앞서 감
+  write(A.wt, 'from-a.txt', 'A\n');
+  await A.push(null);
+  const r = await B.sync(null, { background: true });
+  assert.equal(r.status, 'ok'); // local_changes 가 아니다
+  assert.equal(read(B.wt, 'from-a.txt'), 'A\n');
+});
+
+test('D: 원본 레포 폴더를 옮겨 사본이 깨졌으면 git worktree repair 로 고치고 쓴다', async () => {
+  const f = setup();
+  const A = f.mac('A');
+  await A.sync();
+  write(A.wt, 'keep.txt', '내 수정\n');
+  // 원본 폴더를 옮긴다: 사본의 .git 파일은 옛 위치를 가리키게 된다
+  const moved = `${A.src}-moved`;
+  fs.renameSync(A.src, moved);
+  assert.throws(() => g(A.wt, 'status'), /not a git repository|fatal/);
+  const m = { ...A, src: moved };
+  const r = await syncRepoCode({ http: f.srv.http, roomId: ROOM, repo: f.repo(), sourcePath: moved, worktree: m.wt, lastApplied: null, tmpDir: m.dirs });
+  assert.equal(r.status, 'ok');
+  assert.equal(read(m.wt, 'keep.txt'), '내 수정\n'); // 사본을 새로 만들지 않고 고쳐 썼다
+  assert.equal(status(m.wt), '?? keep.txt');
+});

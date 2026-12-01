@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import {
-  encodeProjectDir, transcriptPath, roomDirOf, pullRoom, collectChanges, readTranscript,
+  encodeProjectDir, transcriptPath, roomDirOf, pullRoom, collectChanges, transcriptFile,
 } from '../main/runner/sync.js';
 
 const sha = (s) => createHash('sha256').update(s).digest('hex');
@@ -73,23 +73,64 @@ test('pull: sessionId 가 있는데 서버 원본이 없으면 TRANSCRIPT_MISSIN
   );
 });
 
-test('pull: 공유 파일 받기, 같은 해시는 건너뛰기, 서버에 없는 로컬 파일 삭제', async () => {
+test('pull: 공유 파일 받기, 같은 해시는 건너뛰기', async () => {
   const files = { 'memory/INDEX.md': '# 목차', 'outputs/메모.md': '한글' };
   const http = fakeHttp({ files });
   const roomDir = roomDirOf(1);
-  const { snapshot } = await pullRoom({ http, roomId: 1, roomDir, sessionId: null });
+  const { snapshot, conflicts } = await pullRoom({ http, roomId: 1, roomDir, sessionId: null });
   const shared = path.join(roomDir, 'shared');
   assert.equal(fs.readFileSync(path.join(shared, 'memory/INDEX.md'), 'utf8'), '# 목차');
   assert.equal(fs.readFileSync(path.join(shared, 'outputs/메모.md'), 'utf8'), '한글');
   assert.deepEqual([...snapshot.entries()], [['memory/INDEX.md', sha('# 목차')], ['outputs/메모.md', sha('한글')]]);
+  assert.deepEqual(conflicts, []);
   assert.equal(http.calls.shared.length, 2);
+  await pullRoom({ http, roomId: 1, roomDir, sessionId: null, base: snapshot });
+  assert.equal(http.calls.shared.length, 2); // 같은 해시는 다시 받지 않는다
+});
 
-  fs.writeFileSync(path.join(shared, 'local-only.md'), 'x');
-  fs.writeFileSync(path.join(shared, 'memory/INDEX.md'), '로컬에서 바뀜');
+test('pull: 기준(base)과 같은 로컬 파일만 덮거나 지우고, 기준 뒤에 내가 바꾸거나 새로 만든 파일은 남긴다', async () => {
+  const files = { 'a.md': 'a1', 'b.md': 'b1', 'c.md': 'c1', 'd.md': 'd1' };
+  const http = fakeHttp({ files });
+  const roomDir = roomDirOf(1);
+  const { snapshot: base } = await pullRoom({ http, roomId: 1, roomDir, sessionId: null });
+  const shared = path.join(roomDir, 'shared');
+  fs.writeFileSync(path.join(shared, 'a.md'), '내가 고침'); // 서버는 그대로 → 남긴다
+  fs.writeFileSync(path.join(shared, 'new.md'), '새 파일'); // 서버에 없고 기준에도 없다 → 남긴다(올리는 중에 넣은 파일)
+  fs.writeFileSync(path.join(shared, 'b.md'), '내가 고침 2'); // 서버도 고쳤다 → 충돌 사본으로 옮기고 서버 것을 받는다
+  files['b.md'] = 'b2';
+  files['c.md'] = 'c2'; // 내가 안 고친 파일을 서버가 고침 → 덮는다
+  delete files['d.md']; // 내가 안 고친 파일을 서버가 지움 → 지운다
+  const { snapshot, conflicts } = await pullRoom({ http, roomId: 1, roomDir, sessionId: null, base });
+  const read = (p) => fs.readFileSync(path.join(shared, p), 'utf8');
+  assert.equal(read('a.md'), '내가 고침');
+  assert.equal(read('new.md'), '새 파일');
+  assert.equal(read('b.md'), 'b2');
+  assert.equal(conflicts.length, 1);
+  assert.match(conflicts[0], /^b \(내 수정 \d{4}-\d{6}\)\.md$/);
+  assert.equal(read(conflicts[0]), '내가 고침 2');
+  assert.equal(read('c.md'), 'c2');
+  assert.equal(fs.existsSync(path.join(shared, 'd.md')), false);
+  assert.equal(snapshot.get('a.md'), sha('a1')); // 기준은 서버 내용 그대로 — 내 수정본은 다음 올리기가 올린다
+  // 기준이 없으면(처음) 로컬 파일은 아무것도 지우지 않는다
+  fs.writeFileSync(path.join(shared, 'stray.md'), 's');
   await pullRoom({ http, roomId: 1, roomDir, sessionId: null });
-  assert.deepEqual(http.calls.shared, ['memory/INDEX.md', 'outputs/메모.md', 'memory/INDEX.md']); // 바뀐 것만 다시
-  assert.equal(fs.existsSync(path.join(shared, 'local-only.md')), false);
-  assert.equal(fs.readFileSync(path.join(shared, 'memory/INDEX.md'), 'utf8'), '# 목차');
+  assert.equal(read('stray.md'), 's');
+});
+
+test('pull·collectChanges: 숨김·임시 파일은 받지도, 지우지도, 변경으로 세지도 않는다', async () => {
+  const files = { 'a.md': 'a', '.obsidian/app.json': '{}' };
+  const http = fakeHttp({ files });
+  const roomDir = roomDirOf(1);
+  const shared = path.join(roomDir, 'shared');
+  fs.mkdirSync(path.join(shared, '.obsidian'), { recursive: true });
+  fs.writeFileSync(path.join(shared, '.obsidian/mine.json'), 'm');
+  fs.writeFileSync(path.join(shared, '.DS_Store'), 'x');
+  const { snapshot } = await pullRoom({ http, roomId: 1, roomDir, sessionId: null, base: new Map([['.obsidian/mine.json', sha('m')]]) });
+  assert.equal(fs.existsSync(path.join(shared, '.obsidian/mine.json')), true); // 기준과 같아도 숨김은 지우지 않는다
+  assert.equal(fs.existsSync(path.join(shared, '.obsidian/app.json')), false);
+  assert.deepEqual([...snapshot.keys()], ['a.md']);
+  fs.writeFileSync(path.join(shared, 'note.md~'), 'n');
+  assert.deepEqual(collectChanges({ roomDir, snapshot: new Map([...snapshot, ['.old/x', 'h']]) }), []);
 });
 
 test('pull: manifest 에 나쁜 경로가 섞이면 BAD_PATH, 아무것도 쓰지 않는다', async () => {
@@ -118,6 +159,19 @@ test('collectChanges: 큰 파일은 내용을 읽지 않고 big 표시(파일 �
   assert.equal(out.find((c) => c.path === 'b.bin').file, path.join(shared, 'b.bin'));
   // inlineMax -1 이면 지운 것 말고는 전부 big
   assert.deepEqual(collectChanges({ roomDir, snapshot, inlineMax: -1 }).filter((c) => !c.big).map((c) => c.path), ['gone.md']);
+});
+
+test('collectChanges: 상한은 base64 로 늘어난 크기 기준이다', async () => {
+  const roomDir = roomDirOf(1);
+  const shared = path.join(roomDir, 'shared');
+  fs.mkdirSync(shared, { recursive: true });
+  fs.writeFileSync(path.join(shared, 'a.bin'), Buffer.alloc(30)); // base64 40
+  fs.writeFileSync(path.join(shared, 'b.bin'), Buffer.alloc(30));
+  const out = collectChanges({ roomDir, snapshot: new Map(), inlineMax: 45, inlineTotal: 70 });
+  // 원본 크기로 세면 30+30 ≤ 70 이라 둘 다 실리지만 base64 로는 40+40 > 70 이라 둘째는 big
+  assert.deepEqual(out.map((c) => [c.path, !!c.big]), [['a.bin', false], ['b.bin', true]]);
+  fs.writeFileSync(path.join(shared, 'c.bin'), Buffer.alloc(36)); // 원본 36 ≤ 45 이지만 base64 48 > 45
+  assert.equal(collectChanges({ roomDir, snapshot: new Map(), inlineMax: 45, inlineTotal: 1000 }).find((c) => c.path === 'c.bin').big, true);
 });
 
 test('collectChanges: 같은 크기·수정 시각이면 파일을 다시 읽지 않는다(캐시), 바뀌면 다시 읽는다', async () => {
@@ -153,11 +207,14 @@ test('collectChanges: 수정·추가·삭제', async () => {
   ]);
 });
 
-test('readTranscript: 위치에서 읽고, 없으면 TRANSCRIPT_NOT_FOUND', async () => {
+test('transcriptFile: 원본 파일 경로를 돌려주고, 없으면 TRANSCRIPT_NOT_FOUND', async () => {
   const roomDir = roomDirOf(1);
-  await pullRoom({ http: fakeHttp({ transcript: 'T' }), roomId: 1, roomDir, sessionId: '11111111-2222-4333-8444-555555555555' });
-  assert.equal(readTranscript({ cwd: roomDir, sessionId: '11111111-2222-4333-8444-555555555555' }), 'T');
-  assert.throws(() => readTranscript({ cwd: roomDir, sessionId: '99999999-2222-4333-8444-555555555555' }), { message: 'TRANSCRIPT_NOT_FOUND' });
+  const sid = '11111111-2222-4333-8444-555555555555';
+  await pullRoom({ http: fakeHttp({ transcript: 'T' }), roomId: 1, roomDir, sessionId: sid });
+  const file = transcriptFile({ cwd: roomDir, sessionId: sid });
+  assert.equal(file, transcriptPath({ cwd: roomDir, sessionId: sid }));
+  assert.equal(fs.readFileSync(file, 'utf8'), 'T');
+  assert.throws(() => transcriptFile({ cwd: roomDir, sessionId: '99999999-2222-4333-8444-555555555555' }), { message: 'TRANSCRIPT_NOT_FOUND' });
 });
 
 test('세션 ID 가 UUID 가 아니면 BAD_SESSION_ID, 아무것도 쓰지 않는다', async () => {

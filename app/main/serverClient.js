@@ -43,6 +43,40 @@ export async function getServerCommit(serverUrl) {
 }
 
 /**
+ * PUT 으로 파일(경로 문자열 → 스트림) 또는 Buffer 를 흘려 올린다 → {status, json}. 파일이 없으면 요청을 만들기 전에 던진다
+ * fetch(undici)는 스트림 본문을 소켓보다 빨리 읽어 메모리에 쌓으므로 node:http 로 pipeline 한다
+ */
+function putStream(url, source, token) {
+  const isFile = typeof source === 'string';
+  const size = isFile ? fs.statSync(source).size : source.length;
+  const u = new URL(url);
+  const headers = { 'content-length': String(size), authorization: `Bearer ${token}`, 'content-type': 'application/octet-stream' };
+  return new Promise((resolve, reject) => {
+    let answered = false;
+    const req = (u.protocol === 'https:' ? nodeHttps : nodeHttp).request(u, { method: 'PUT', headers }, (res) => {
+      answered = true;
+      const chunks = [];
+      res.on('data', (c) => chunks.push(c));
+      res.on('error', () => reject(new Error('SERVER_UNREACHABLE')));
+      res.on('end', () => {
+        let body = {};
+        try { body = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { /* 본문 없음 */ }
+        resolve({ status: res.statusCode, json: body });
+        req.destroy(); // 서버가 본문을 다 받기 전에 답했으면(상한 초과 등) 더 보내지 않는다
+      });
+    });
+    // 서버가 상한 초과로 먼저 답하고 끊은 뒤의 쓰기 오류는 답을 받은 뒤라면 무시한다
+    req.on('error', () => { if (!answered) reject(new Error('SERVER_UNREACHABLE')); });
+    if (isFile) {
+      const body = fs.createReadStream(source);
+      body.on('error', (e) => { req.destroy(); reject(e); });
+      req.on('close', () => body.destroy());
+      body.pipe(req);
+    } else req.end(source);
+  });
+}
+
+/**
  * 서버 웹소켓 클라이언트. 끊기면 자동 재연결하고, 인증 실패는 재연결하지 않는다
  * @param {{serverUrl: string, token: string, WebSocketImpl?: typeof WebSocket, backoffMs?: number[]}} opts
  */
@@ -172,35 +206,14 @@ export function createServerClient({ serverUrl, token, WebSocketImpl = WebSocket
      * force 면 충돌 검사 없이 덮는다 → {applied, conflict}. 서버 상한을 넘으면 FILE_TOO_LARGE
      */
     uploadShared: async (roomId, p, source, baseSha = null, { force = false } = {}) => {
-      const isFile = typeof source === 'string';
-      const size = isFile ? fs.statSync(source).size : source.length; // 파일이 없으면 요청을 만들기 전에 던진다
-      const u = new URL(`${base}/rooms/${roomId}/shared-upload?path=${encodeURIComponent(p)}&baseSha=${encodeURIComponent(baseSha ?? '')}${force ? '&force=1' : ''}`);
-      const headers = { 'content-length': String(size), authorization: `Bearer ${token}`, 'content-type': 'application/octet-stream' };
-      // fetch(undici)는 스트림 본문을 소켓보다 빨리 읽어 메모리에 쌓으므로 node:http 로 pipeline 한다
-      const { status, json } = await new Promise((resolve, reject) => {
-        let answered = false;
-        const req = (u.protocol === 'https:' ? nodeHttps : nodeHttp).request(u, { method: 'PUT', headers }, (res) => {
-          answered = true;
-          const chunks = [];
-          res.on('data', (c) => chunks.push(c));
-          res.on('error', () => reject(new Error('SERVER_UNREACHABLE')));
-          res.on('end', () => {
-            let body = {};
-            try { body = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { /* 본문 없음 */ }
-            resolve({ status: res.statusCode, json: body });
-            req.destroy(); // 서버가 본문을 다 받기 전에 답했으면(상한 초과 등) 더 보내지 않는다
-          });
-        });
-        // 서버가 상한 초과로 먼저 답하고 끊은 뒤의 쓰기 오류는 답을 받은 뒤라면 무시한다
-        req.on('error', () => { if (!answered) reject(new Error('SERVER_UNREACHABLE')); });
-        if (isFile) {
-          const body = fs.createReadStream(source);
-          body.on('error', (e) => { req.destroy(); reject(e); });
-          req.on('close', () => body.destroy());
-          body.pipe(req);
-        } else req.end(source);
-      });
+      const { status, json } = await putStream(`${base}/rooms/${roomId}/shared-upload?path=${encodeURIComponent(p)}&baseSha=${encodeURIComponent(baseSha ?? '')}${force ? '&force=1' : ''}`, source, token);
       if (status >= 400) throw new Error(status === 413 ? 'FILE_TOO_LARGE' : json.error ?? `HTTP_${status}`);
+      return json;
+    },
+    /** 대화 원본(jsonl 파일)을 흘려 올린다 → {uploadId}. RUN_FINISH 의 transcriptUploadId 로 싣는다 */
+    uploadTranscript: async (roomId, requestId, file) => {
+      const { status, json } = await putStream(`${base}/rooms/${roomId}/transcript-upload?requestId=${encodeURIComponent(requestId)}`, file, token);
+      if (status >= 400) throw new Error(status === 413 ? 'TRANSCRIPT_TOO_BIG' : json.error ?? `HTTP_${status}`);
       return json;
     },
     /** 레포의 코드 조각 목록 → [{seq, prevSnapshot, snapshot, baseCommit, size}] (seq 순) */

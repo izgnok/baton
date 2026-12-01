@@ -197,7 +197,14 @@ import fs from 'node:fs';
 import readline from 'node:readline';
 const out = (o) => process.stdout.write(JSON.stringify(o) + '\\n');
 const E = (k) => JSON.parse(process.env[k] ?? '[]');
+// FAKE_HOLD: 진짜 claude -p 처럼 stdin 이 닫혀도 백그라운드가 남아 있으면 안 끝난다.
+//   'stop' 이면 stop_task 를 받은 뒤(와 stdin 닫힘 뒤)에만, 'never' 면 stop_task 를 무시하고 죽일 때까지 산다
+if (process.env.FAKE_PID_LOG) fs.writeFileSync(process.env.FAKE_PID_LOG, String(process.pid));
 let first = true;
+let stopped = false;
+let inputClosed = false;
+const hold = process.env.FAKE_HOLD;
+const maybeExit = () => { if (hold === 'stop' && stopped && inputClosed) process.exit(0); };
 readline.createInterface({ input: process.stdin }).on('line', (line) => {
   const m = JSON.parse(line);
   if (m.type === 'user' && first) {
@@ -207,14 +214,21 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
   } else if (m.type === 'control_request') {
     fs.appendFileSync(process.env.FAKE_CTL_LOG, line + '\\n');
     const id = m.request_id;
+    if (m.request?.subtype === 'stop_task' && hold !== 'never') stopped = true;
     if (process.env.FAKE_CTL === 'ok') {
       out({ type: 'control_response', response: { subtype: 'success', request_id: id, response: { stopped: true } } });
       E('FAKE_AFTER_STOP').forEach(out);
+      maybeExit();
     } else if (process.env.FAKE_CTL === 'error') {
       out({ type: 'control_response', response: { subtype: 'error', request_id: id, error: 'no such task' } });
     }
   }
-}).on('close', () => process.exit(0));
+}).on('close', () => {
+  inputClosed = true;
+  if (!hold) process.exit(0);
+  setInterval(() => {}, 1000); // 붙들려 있는 동안 프로세스가 끝나지 않게
+  maybeExit();
+});
 `;
 const SID_EV = { session_id: SID };
 const RESULT = { type: 'result', subtype: 'success', is_error: false, result: 'ok', permission_denials: [], ...SID_EV };
@@ -225,16 +239,17 @@ async function waitFor(cond, ms = 3000) {
 }
 
 // 백그라운드 가짜 claude 로 실행한다. 반환 값의 finished 는 실행이 끝났는지, ctl 은 제어 요청 함수다
-function runBg({ pre, afterStop = [], ctl = 'ok', ...opts }) {
+function runBg({ pre, afterStop = [], ctl = 'ok', hold = '', ...opts }) {
   const bin = path.join(tmp, 'fake-bg-claude.mjs');
   fs.writeFileSync(bin, BG_FAKE_SRC, { mode: 0o755 });
   const log = path.join(tmp, `ctl-${Math.random().toString(36).slice(2)}.log`);
   fs.writeFileSync(log, '');
   const events = [];
-  const h = { events, ctl: null, finished: false, log };
+  const pidLog = path.join(tmp, `pid-${Math.random().toString(36).slice(2)}.txt`);
+  const h = { events, ctl: null, finished: false, log, pidLog };
   h.promise = runClaude({
     cwd: tmp, prompt: 'hi', claudeBin: bin, onEvent: (e) => events.push(e), onControl: (fn) => { h.ctl = fn; },
-    env: { FAKE_PRE: JSON.stringify(pre), FAKE_AFTER_STOP: JSON.stringify(afterStop), FAKE_CTL: ctl, FAKE_CTL_LOG: log },
+    env: { FAKE_PRE: JSON.stringify(pre), FAKE_AFTER_STOP: JSON.stringify(afterStop), FAKE_CTL: ctl, FAKE_CTL_LOG: log, FAKE_HOLD: hold, FAKE_PID_LOG: pidLog },
     ...opts,
   }).finally(() => { h.finished = true; });
   h.requests = () => fs.readFileSync(log, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
@@ -279,6 +294,45 @@ test('유휴 닫기: 백그라운드가 남은 채 idleCloseMs 동안 새 이벤
   const h = runBg({ pre: [bgChanged({ task_id: 't1', task_type: 'local_agent', description: 'd' }), RESULT], idleCloseMs: 300 });
   await h.promise;
   assert.equal(count(h.events, 'rooms_answer_done'), 1);
+});
+
+const alivePid = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+
+test('유휴 닫기(A6): stdin 이 닫혀도 안 끝나는 claude 에는 살아 있는 백그라운드마다 stop_task 를 보낸 뒤 닫아 정상 종료시킨다', async () => {
+  const h = runBg({
+    pre: [bgChanged({ task_id: 't1', task_type: 'local_bash', description: 'a' }, { task_id: 't2', task_type: 'local_agent', description: 'b' }, { task_id: 'amb', task_type: 'monitor_ws', description: 'c', ambient: true }), RESULT],
+    idleCloseMs: 200, idleKillMs: 5000, hold: 'stop',
+  });
+  const t0 = Date.now();
+  const r = await h.promise;
+  assert.equal(r.result, 'ok');
+  assert.ok(Date.now() - t0 < 4000, '죽이기 전에 stop_task 로 끝났다');
+  // ambient 아닌 것만, 각각 한 번
+  assert.deepEqual(h.requests().map((q) => [q.request.subtype, q.request.task_id]), [['stop_task', 't1'], ['stop_task', 't2']]);
+  assert.equal(alivePid(Number(fs.readFileSync(h.pidLog, 'utf8'))), false);
+});
+
+test('유휴 닫기(A6): stop_task 에도 안 끝나면 idleKillMs 뒤 프로세스를 죽이고, 이미 나온 답은 성공으로 돌려준다', async () => {
+  const h = runBg({
+    pre: [bgChanged({ task_id: 't1', task_type: 'local_bash', description: 'a' }), RESULT],
+    idleCloseMs: 150, idleKillMs: 400, hold: 'never',
+  });
+  const t0 = Date.now();
+  const r = await h.promise; // 죽이지 않으면 영원히 안 끝난다
+  assert.ok(Date.now() - t0 >= 500, '닫은 뒤 idleKillMs 를 기다렸다');
+  assert.equal(r.result, 'ok');
+  assert.equal(count(h.events, 'rooms_answer_done'), 1);
+  assert.deepEqual(h.requests().map((q) => q.request.task_id), ['t1']);
+  assert.equal(alivePid(Number(fs.readFileSync(h.pidLog, 'utf8'))), false);
+});
+
+test('유휴 닫기(A6): idleCloseMs 가 지나기 전에는 stop_task 를 보내지 않는다', async () => {
+  const h = runBg({ pre: [bgChanged({ task_id: 't1', task_type: 'local_bash', description: 'a' }), RESULT], idleCloseMs: 600, idleKillMs: 5000, hold: 'stop' });
+  await waitFor(() => count(h.events, 'rooms_answer_done') === 1);
+  await sleep(300);
+  assert.equal(h.requests().length, 0); // 600ms 가 안 지났다
+  await h.promise;
+  assert.equal(h.requests().length, 1);
 });
 
 test('실제 claude (RUN_REAL_CLAUDE=1 일 때만)', { skip: !process.env.RUN_REAL_CLAUDE }, async () => {

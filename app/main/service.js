@@ -11,7 +11,7 @@ import { createUpdater } from './updater.js';
 import { scanRepos, matchRepo, detectReadDirs } from './repoIndex.js';
 import { listSkills } from './skills.js';
 import { createServerClient, login, signup, getServerCommit } from './serverClient.js';
-import { claudeAuthStatus, claudeLogin, claudeUpdate } from './claudeAuth.js';
+import { claudeAuthStatus, claudeLogin, claudeLoginCancel, claudeUpdate } from './claudeAuth.js';
 import { cloneRepo as gitClone, preflight, checkRepo, safeDirName } from './runner/preflight.js';
 import { runTurn } from './runner/turn.js';
 import { roomDirOf } from './runner/sync.js';
@@ -19,7 +19,7 @@ import { listMcp, loginMcp, writeDisabledMcp } from './mcpConfig.js';
 import { createSharedSync } from './sharedSync.js';
 import { attachFiles } from './attach.js';
 import { safeJoin } from '@baton/shared/paths.js';
-import { worktreePath, removeWorktree, discardWorktree, listRepoFiles } from './runner/worktree.js';
+import { worktreePath, removeWorktree, discardWorktree, listRepoFiles, repairWorktree } from './runner/worktree.js';
 import { syncRepoCode, updateRoomRef } from './runner/codeSync.js';
 import { snapshot as stateSnapshot } from './runner/codeState.js';
 import { createRoomTools } from './roomTools.js';
@@ -40,6 +40,7 @@ export function createService({ emit, relaunch }) {
   const injectors = new Map(); // requestId → 실행 중인 claude 에 글을 넣는 함수(실행이 끝나면 지운다)
   const controllers = new Map(); // requestId → 실행 중인 claude 에 제어 요청을 보내는 함수
   const runningRooms = new Map(); // roomId → 이 PC 에서 실행 중인 요청 수
+  const roomActive = new Map(); // roomId → 이 PC 에서 진행 중인 실행들 {ac, done}. 같은 방 폴더에서 두 실행이 겹치지 않게 하는 데 쓴다
 
   const toRenderer = (channel, payload) => emit(channel, payload);
 
@@ -47,6 +48,9 @@ export function createService({ emit, relaunch }) {
     if (!client) return Promise.reject(new Error('NOT_LOGGED_IN'));
     return client.request(type, payload);
   }
+
+  // 방 상태만 필요할 때(최근 기록 본문 없이)
+  const fetchState = async (roomId) => (await req(MSG.ROOM_STATE_GET, { roomId })).state;
 
   // 권한 승인 질문을 화면에 띄우고 답을 기다린다
   function askUser({ toolName, input, toolUseId }, { requestId, roomId }) {
@@ -80,18 +84,23 @@ export function createService({ emit, relaunch }) {
     const ac = new AbortController(); // 방을 여는 동안 중단 신호가 와도 놓치지 않게 먼저 만든다
     runs.set(requestId, ac);
     runningRooms.set(roomId, (runningRooms.get(roomId) ?? 0) + 1);
+    // 서버는 한 방에 한 실행만 배정한다 — 같은 방에 아직 도는 실행이 있으면 서버가 이미 실패 처리한 것이므로 정리하고 끝나기를 기다린 뒤 시작한다
+    const olds = [...(roomActive.get(roomId) ?? [])];
+    let finished;
+    const entry = { ac, done: new Promise((r) => { finished = r; }) };
+    if (!roomActive.has(roomId)) roomActive.set(roomId, new Set());
+    roomActive.get(roomId).add(entry);
     try {
+      for (const o of olds) { o.ac.abort(); await o.done; }
       let state = roomCache.get(roomId);
       if (!state) {
         try {
-          state = (await req(MSG.ROOM_OPEN, { roomId })).state;
+          state = await fetchState(roomId);
           roomCache.set(roomId, state);
         } catch (e) {
           return void client?.request(MSG.RUN_FAIL, { requestId, reason: e.message }).catch(() => {});
         }
       }
-      // 실행이 공유 폴더를 서버 내용으로 덮기 전에, 직접 고친 파일부터 올린다
-      await sharedSync.pushLocal(roomId).catch((e) => console.error('공유 파일 올리기 실패', e));
       await runTurn({
         runStart,
         roomState: state,
@@ -101,7 +110,12 @@ export function createService({ emit, relaunch }) {
         askUser: (q) => askUser(q, { requestId, roomId }),
         closeApproval,
         // 미리 준비하던 사본이 있으면 끝나기를 기다린다(같은 사본을 동시에 만들지 않게)
-        beforeSync: () => Promise.allSettled([...codeSyncs].filter(([k]) => k.startsWith(`${roomId}:`)).map(([, j]) => j)),
+        // 실행이 공유 폴더를 서버 내용으로 덮기 전에 직접 고친 파일부터 올린다. 올리기가 실패하면 실행하지 않는다(내 수정본이 덮이지 않게)
+        beforeSync: async () => {
+          await Promise.allSettled([...codeSyncs].filter(([k]) => k.startsWith(`${roomId}:`)).map(([, j]) => j));
+          await sharedSync.pushLocal(roomId);
+        },
+        sharedBase: () => sharedSync.baseOf(roomId),
         lastApplied: config.rooms[roomId]?.code ?? {},
         onCodeApplied: (repoId, snapshot) => setApplied(roomId, repoId, snapshot), // 사본이 맞춰진 서버 스냅샷은 이 맥에만 기록한다
         ensureSource: (repo) => cloneSource(roomId, repo),
@@ -130,6 +144,9 @@ export function createService({ emit, relaunch }) {
       runs.delete(requestId);
       injectors.delete(requestId);
       controllers.delete(requestId);
+      roomActive.get(roomId)?.delete(entry);
+      if (!roomActive.get(roomId)?.size) roomActive.delete(roomId);
+      finished();
       const n = (runningRooms.get(roomId) ?? 1) - 1;
       if (n > 0) runningRooms.set(roomId, n); else runningRooms.delete(roomId);
       if (!n) {
@@ -240,7 +257,7 @@ export function createService({ emit, relaunch }) {
   function syncCopy(roomId, repoId, { background = false, fresh = false } = {}) {
     const key = `${roomId}:${repoId}`;
     const job = (codeSyncs.get(key) ?? Promise.resolve()).catch(() => {}).then(async () => {
-      if (fresh) roomCache.set(roomId, (await req(MSG.ROOM_OPEN, { roomId })).state);
+      if (fresh) roomCache.set(roomId, await fetchState(roomId));
       const repo = (await stateOf(roomId)).repos.find((r) => r.id === repoId);
       const sourcePath = config.rooms[roomId]?.repos?.[repoId];
       if (!repo || !sourcePath) throw new Error('NOT_FOUND');
@@ -344,8 +361,13 @@ export function createService({ emit, relaunch }) {
     const wt = worktreePath(roomId, repo);
     const last = config.rooms[roomId]?.code?.[repoId] ?? null;
     if (fs.existsSync(wt)) {
-      const s = await stateSnapshot({ worktree: wt, base: `origin/${repo.baseBranch}`, prev: last }).catch(() => null);
-      if (!s || (last ? !s.same : !s.empty)) throw Object.assign(new Error('이 맥 사본에 서버에 올리지 않은 변경이 있어요. 먼저 실행을 한 번 더 하거나 push 해 주세요'), { reason: 'DIRTY' });
+      const sourcePath = config.rooms[roomId]?.repos?.[repoId];
+      const read = () => stateSnapshot({ worktree: wt, base: `origin/${repo.baseBranch}`, prev: last });
+      // 원본 폴더를 옮겨 사본이 깨졌으면 고쳐 보고, 그래도 못 읽으면 "올리지 않은 변경"이라고 하지 않고 읽지 못했다고 알린다
+      let s = await read().catch(() => null);
+      if (!s && await repairWorktree({ sourcePath, worktreePath: wt })) s = await read().catch(() => null);
+      if (!s) throw Object.assign(new Error('이 맥 사본을 읽지 못했어요(원본 폴더를 옮겼거나 사본이 깨졌을 수 있어요). 사본 폴더를 직접 확인해 주세요'), { reason: 'FAILED' });
+      if (last ? !s.same : !s.empty) throw Object.assign(new Error('이 맥 사본에 서버에 올리지 않은 변경이 있어요. 먼저 실행을 한 번 더 하거나 push 해 주세요'), { reason: 'DIRTY' });
     }
     await discardWorktree({ sourcePath: config.rooms[roomId]?.repos?.[repoId], worktreePath: wt });
     setApplied(roomId, repoId, null);
@@ -506,7 +528,7 @@ export function createService({ emit, relaunch }) {
   async function checkRepos({ roomId }) {
     let state = roomCache.get(roomId);
     if (!state) {
-      state = (await req(MSG.ROOM_OPEN, { roomId })).state;
+      state = await fetchState(roomId);
       roomCache.set(roomId, state);
     }
     const res = await preflight(state.repos, config.rooms[roomId]?.repos ?? {});
@@ -520,7 +542,7 @@ export function createService({ emit, relaunch }) {
     return { results };
   }
 
-  const stateOf = async (roomId) => roomCache.get(roomId) ?? (await req(MSG.ROOM_OPEN, { roomId })).state;
+  const stateOf = async (roomId) => roomCache.get(roomId) ?? await fetchState(roomId);
 
   // 방 레포들의 작업 폴더를 지운다. 안 올린 변경이 있어 남긴 것만 목록으로 돌려준다
   async function cleanWorktrees(roomId, repos) {
@@ -590,6 +612,7 @@ export function createService({ emit, relaunch }) {
       roomCache.clear();
     },
     claudeStatus: () => claudeAuthStatus(),
+    claudeLoginCancel: () => ({ canceled: claudeLoginCancel() }),
     claudeLogin: async () => {
       await claudeLogin();
       claudeCache.at = 0;

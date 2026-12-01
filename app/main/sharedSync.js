@@ -1,20 +1,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { MSG } from '@baton/shared/protocol.js';
-import { pullRoom, collectChanges } from './runner/sync.js';
+import { pullRoom, collectChanges, junk, conflictName } from './runner/sync.js';
 
 const SNAP = 'shared-synced.json'; // 마지막으로 서버와 맞춘 내용(path → sha). 직접 고친 파일을 가려내는 기준
-
-// 편집기·Finder 가 만드는 숨김·임시 파일은 올리지 않는다
-const junk = (p) => !p || p.split(/[\\/]/).some((s) => s.startsWith('.') || s.endsWith('~'));
-
-// a/b.md → a/b (내 수정 1127-0915).md
-function conflictName(p, now = new Date()) {
-  const pad = (n) => String(n).padStart(2, '0');
-  const tag = `내 수정 ${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}`;
-  const { dir, name, ext } = path.posix.parse(p);
-  return path.posix.join(dir, `${name} (${tag})${ext}`);
-}
 
 /**
  * 방 공유 폴더 동기화: 직접 고친 파일 올리기 → 서버 내용 받기 → 폴더 감시
@@ -26,6 +15,7 @@ export function createSharedSync({ getClient, roomDirOf, isRunning, onConflict =
   const busy = new Set();
   const watchers = new Map();
   const timers = new Map();
+  let closed = false;
 
   const snapFile = (roomId) => path.join(roomDirOf(roomId), SNAP);
   function loadSnap(roomId) {
@@ -47,7 +37,7 @@ export function createSharedSync({ getClient, roomDirOf, isRunning, onConflict =
     const roomDir = roomDirOf(roomId);
     const shared = path.join(roomDir, 'shared');
     // inlineMax -1: 내용은 읽지 않고 파일마다 흘려 올린다. 지운 파일(big 아님)만 작은 메시지로 보낸다
-    const changes = collectChanges({ roomDir, snapshot: snap, inlineMax: -1 }).filter((c) => !junk(c.path));
+    const changes = collectChanges({ roomDir, snapshot: snap, inlineMax: -1 }); // 숨김·임시 파일은 거른다
     if (!changes.length) return;
     const removed = changes.filter((c) => !c.big).map((c) => ({ path: c.path, baseSha: snap.get(c.path) ?? null, contentBase64: null }));
     // 내가 지운 파일을 남이 고쳤으면 그쪽을 살린다(충돌이어도 아무것도 안 한다)
@@ -56,7 +46,7 @@ export function createSharedSync({ getClient, roomDirOf, isRunning, onConflict =
     for (const c of changes.filter((x) => x.big)) {
       const { conflict } = await client.http.uploadShared(roomId, c.path, c.file, snap.get(c.path) ?? null);
       if (!conflict) continue;
-      const copy = conflictName(c.path);
+      const copy = conflictName(c.path, new Date(), (n) => fs.existsSync(path.join(shared, n)));
       fs.renameSync(c.file, path.join(shared, copy));
       await client.http.uploadShared(roomId, copy, path.join(shared, copy), null);
       kept.push(copy);
@@ -65,7 +55,7 @@ export function createSharedSync({ getClient, roomDirOf, isRunning, onConflict =
   }
 
   function startWatch(roomId) {
-    if (watchers.has(roomId)) return;
+    if (closed || watchers.has(roomId)) return; // 닫은 뒤에 끝난 동기화가 감시를 새로 열지 않게
     try {
       const w = watch(path.join(roomDirOf(roomId), 'shared'), { recursive: true }, (_ev, name) => {
         if (busy.has(roomId) || isRunning(roomId) || junk(String(name ?? ''))) return;
@@ -86,8 +76,9 @@ export function createSharedSync({ getClient, roomDirOf, isRunning, onConflict =
       try {
         await pushLocal(roomId);
         const roomDir = roomDirOf(roomId);
-        const { snapshot } = await pullRoom({ http: client.http, roomId, roomDir });
+        const { snapshot, conflicts } = await pullRoom({ http: client.http, roomId, roomDir, base: loadSnap(roomId) });
         saveSnap(roomId, snapshot);
+        if (conflicts.length) onConflict(roomId, conflicts);
       } finally {
         busy.delete(roomId);
       }
@@ -97,9 +88,12 @@ export function createSharedSync({ getClient, roomDirOf, isRunning, onConflict =
 
   return {
     sync,
+    /** 마지막으로 서버와 맞춘 내용(path → sha). 처음이면 null — 실행의 받기가 직접 고친 파일을 덮지 않는 기준 */
+    baseOf: (roomId) => loadSnap(roomId),
     /** Claude 실행 직전: 실행이 공유 폴더를 서버 내용으로 덮기 전에 직접 고친 것을 올린다 */
     pushLocal: (roomId) => serial(roomId, () => pushLocal(roomId)),
     close() {
+      closed = true;
       for (const w of watchers.values()) w.close();
       for (const t of timers.values()) clearTimeout(t);
       watchers.clear();

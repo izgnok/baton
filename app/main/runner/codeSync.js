@@ -69,11 +69,11 @@ export async function syncRepoCode({ http, roomId, repo, sourcePath, worktree, l
     const at = parts.findIndex((p) => p.snapshot === last);
     const todo = parts.slice(at + 1); // 마지막으로 맞춘 조각 다음부터(없으면 전부)
     const attempt = async (list) => {
-      const r = await applyParts({ worktree, files: await download(list), snapshot: target, lastApplied: last });
+      const r = await applyParts({ worktree, files: await download(list), snapshot: target, lastApplied: last, base: `origin/${base}` });
       if (r.applied) return { snapshot: target, status: 'ok' };
       if (r.reason === 'MISSING_BASE') return null;
       if (background) return { snapshot: last, status: 'local_changes' };
-      const m = await mergeLocal({ worktree, remoteSnapshot: target, files: await download(list), lastApplied: last });
+      const m = await mergeLocal({ worktree, remoteSnapshot: target, files: await download(list), lastApplied: last, base: `origin/${base}` });
       if (m.ok) return { snapshot: target, status: 'ok', merged: true };
       return m.reason === 'CONFLICT' ? { snapshot: last, status: 'conflict' } : null;
     };

@@ -7,7 +7,8 @@ import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { MSG } from '@baton/shared/protocol.js';
-import { runTurn } from '../main/runner/turn.js';
+import { runTurn, slimEvent } from '../main/runner/turn.js';
+import { createSharedSync } from '../main/sharedSync.js';
 import { roomDirOf, transcriptPath } from '../main/runner/sync.js';
 import { buildPrompt } from '../main/runner/prompt.js';
 import { worktreePath, ensureWorktree } from '../main/runner/worktree.js';
@@ -56,15 +57,16 @@ beforeEach(() => {
 });
 
 // 가짜 서버 클라이언트와 http, 입력 묶음
-function setup({ finishError } = {}) {
+function setup({ finishError, finishReply, heartbeat } = {}) {
   const calls = [];
   const client = {
     request: async (type, payload) => {
       calls.push({ type, payload });
       if (type === MSG.RUN_FINISH) {
         if (finishError) throw new Error(finishError);
-        return { newVersion: 1 };
+        return finishReply ?? { newVersion: 1 };
       }
+      if (type === MSG.RUN_HEARTBEAT) return heartbeat?.() ?? null;
       return null;
     },
   };
@@ -72,6 +74,12 @@ function setup({ finishError } = {}) {
     getTranscript: async () => null,
     getManifest: async () => [],
     downloadShared: async () => {},
+    // 대화 원본은 RUN_FINISH 에 싣지 않고 파일로 올린다: 올린 내용을 transcripts 에 남기고 uploadId 를 돌려준다
+    uploadTranscript: async (roomId, requestId, file) => {
+      if (http.transcriptError) throw new Error(http.transcriptError);
+      transcripts.push({ roomId, requestId, text: fs.readFileSync(file, 'utf8') });
+      return { uploadId: `tr-${transcripts.length}` };
+    },
     // 큰 Claude 결과 파일: 올린 순서를 calls 에 남긴다
     uploadShared: async (roomId, p, file, baseSha, opts) => {
       if (http.uploadError) throw new Error(http.uploadError);
@@ -91,6 +99,7 @@ function setup({ finishError } = {}) {
     },
   };
   const uploads = new Map();
+  const transcripts = [];
   const runStart = {
     requestId: 42, roomId: 5, sessionId: null, transcriptVersion: 3, requesterName: 'A', body: '해줘',
     chatsSince: [{ name: 'B', body: '안녕' }],
@@ -99,7 +108,7 @@ function setup({ finishError } = {}) {
   const closed = [];
   const applied = [];
   return {
-    calls, client, http, runStart, roomState, closed, applied, uploads,
+    calls, client, http, runStart, roomState, closed, applied, uploads, transcripts,
     lastApplied: {},
     onCodeApplied: (repoId, snapshot) => applied.push([repoId, snapshot]),
     roomRepoPaths: { [repo.id]: repo.local },
@@ -143,7 +152,9 @@ test('정상: 신호 → 이벤트(system 제외) → finish, 올리는 값과 �
   assert.equal(types.includes(MSG.RUN_FAIL), false);
 
   const fin = a.calls.at(-1).payload;
-  assert.equal(fin.transcript, '{"t":1}\n');
+  assert.equal('transcript' in fin, false); // 대화 원본은 RUN_FINISH 에 싣지 않는다
+  assert.deepEqual(a.transcripts, [{ roomId: 5, requestId: 42, text: '{"t":1}\n' }]);
+  assert.equal(fin.transcriptUploadId, 'tr-1');
   assert.equal(fin.transcriptVersion, 3);
   assert.equal(fin.sessionId, SID);
   assert.equal(fin.requestId, 42);
@@ -207,7 +218,7 @@ test('runStart.fork 면 원래 세션 원본을 새 방 폴더에 받고 --resum
   assert.deepEqual(rec.argv.slice(rec.argv.indexOf('--resume'), rec.argv.indexOf('--resume') + 3), ['--resume', OLD, '--fork-session']);
   assert.equal(fs.readFileSync(transcriptPath({ cwd: roomDirOf(5), sessionId: OLD }), 'utf8'), '{"t":"원래 대화"}\n');
   const fin = a.calls.at(-1).payload;
-  assert.deepEqual([fin.sessionId, fin.transcript], [SID, '{"t":"갈라진 대화"}\n']);
+  assert.deepEqual([fin.sessionId, fin.transcriptUploadId, a.transcripts[0].text], [SID, 'tr-1', '{"t":"갈라진 대화"}\n']);
 });
 
 test('fork 가 아니면 --fork-session 이 없다', async () => {
@@ -340,12 +351,12 @@ test('claude 가 실패하면 작업 폴더를 고쳤어도 변경 알림을 보
   assert.equal(a.calls.some((c) => c.payload?.event?.type === 'rooms_code_changes'), false);
 });
 
-test('RUN_FINISH 가 실패하면 RUN_FAIL 을 보내지 않는다', async () => {
+test('RUN_FINISH 가 오류로 돌아오면 사유와 함께 RUN_FAIL 을 보낸다(요청이 running 으로 남지 않게)', async () => {
   const a = setup({ finishError: 'VERSION_MISMATCH' });
   const { result } = await runDone(a, { FAKE_TRANSCRIPT: 'x' });
   assert.deepEqual(result, { ok: false, error: 'VERSION_MISMATCH' });
   assert.deepEqual(a.applied, []); // 서버가 받지 못했으니 맞춰 둔 상태를 기록하지 않는다
-  assert.equal(a.calls.some((c) => c.type === MSG.RUN_FAIL), false);
+  assert.deepEqual(a.calls.at(-1), { type: MSG.RUN_FAIL, payload: { requestId: 42, reason: 'VERSION_MISMATCH' } });
   assert.deepEqual(a.closed, [42]);
 });
 
@@ -611,4 +622,121 @@ test('원격에서 최신을 받지 못해도 사본이 있으면 rooms_fetch_st
   const first = a.calls.findIndex((c) => c.type === MSG.RUN_EVENT);
   assert.equal(a.calls[first].payload.event.type, 'rooms_fetch_stale'); // claude 가 내는 이벤트보다 앞
   assert.ok(argAfter(rec.argv, '--append-system-prompt').includes('(원격에서 최신을 받지 못해 이전 사본)'));
+});
+
+// ---- 점검 후속(2026-12-01) ----
+
+test('대화 원본 올리기가 실패하면 RUN_FINISH 없이 RUN_FAIL (원본은 RUN_FINISH 에 싣지 않는다)', async () => {
+  const a = setup();
+  a.http.transcriptError = 'TRANSCRIPT_TOO_BIG';
+  const { result } = await runDone(a, { FAKE_TRANSCRIPT: 'x' });
+  assert.deepEqual(result, { ok: false, error: 'TRANSCRIPT_TOO_BIG' });
+  assert.equal(a.calls.some((c) => c.type === MSG.RUN_FINISH), false);
+  assert.deepEqual(a.calls.at(-1), { type: MSG.RUN_FAIL, payload: { requestId: 42, reason: 'TRANSCRIPT_TOO_BIG' } });
+});
+
+test('서버가 건너뛴 레포(skippedRepoIds)는 맞춘 상태로 기록하지 않고, 나머지는 기록한다', async () => {
+  const ok = setup({ finishReply: { newVersion: 2, skippedRepoIds: [] } });
+  await runDone(ok, { FAKE_TRANSCRIPT: 'x', FAKE_REPO_WRITE: 'src/new.txt' });
+  assert.equal(ok.applied.length, 1);
+  assert.equal(ok.applied[0][0], 1);
+  assert.ok(ok.applied[0][1]); // 올린 스냅샷
+
+  const skipped = setup({ finishReply: { newVersion: 2, skippedRepoIds: [1] } });
+  const { result } = await runDone(skipped, { FAKE_TRANSCRIPT: 'x', FAKE_REPO_WRITE: 'src/new.txt' });
+  assert.equal(result.ok, true);
+  assert.deepEqual(skipped.applied, []); // 사본은 서버와 다르다 — 다음 맞추기가 3-way 로 합치게 둔다
+});
+
+test('heartbeat 가 running:false 로 답하면 claude 를 끝내고 RUN_FINISH·RUN_FAIL 을 보내지 않는다', async () => {
+  const a = setup({ heartbeat: () => ({ running: !fs.existsSync(path.join(tmp, 'record.json')) }) }); // claude 가 뜬 뒤부터 서버가 "이미 끝난 실행"이라고 답한다
+  a.heartbeatMs = 50;
+  const t0 = Date.now();
+  const { result, rec } = await runDone(a, { FAKE_TRANSCRIPT: 'x', FAKE_SLEEP_MS: '20000' });
+  assert.deepEqual(result, { ok: false, error: 'SUPERSEDED' });
+  assert.ok(Date.now() - t0 < 15000, '20초 기다리지 않고 끝났다');
+  assert.ok(rec); // claude 는 떴다가 종료됐다
+  const types = a.calls.map((c) => c.type);
+  assert.equal(types.includes(MSG.RUN_FINISH), false);
+  assert.equal(types.includes(MSG.RUN_FAIL), false);
+  assert.deepEqual(a.closed, [42]);
+});
+
+test('beforeSync(공유 파일 올리기)가 실패하면 실행하지 않고 그 사유로 RUN_FAIL, 직접 고친 파일은 서버 내용으로 덮이지 않는다', async () => {
+  const a = setup();
+  const roomDir = roomDirOf(5);
+  const shared = path.join(roomDir, 'shared');
+  fs.mkdirSync(shared, { recursive: true });
+  fs.writeFileSync(path.join(shared, 'a.md'), '내가 고침');
+  fs.writeFileSync(path.join(shared, 'new.md'), '새 파일');
+  fs.writeFileSync(path.join(roomDir, 'shared-synced.json'), JSON.stringify({ 'a.md': sha('v1') }));
+  let manifestCalls = 0;
+  const http = {
+    ...a.http,
+    getManifest: async () => (manifestCalls++, [{ path: 'a.md', sha256: sha('v1') }]),
+    uploadShared: async () => { throw new Error('FILE_TOO_LARGE'); }, // 올리기 실패
+  };
+  const ss = createSharedSync({ getClient: () => ({ http, request: async () => ({}) }), roomDirOf, isRunning: () => false, watch: () => ({ on() {}, close() {} }) });
+  a.http = http;
+  a.beforeSync = () => ss.pushLocal(5);
+  const { result, rec } = await runDone(a, { FAKE_TRANSCRIPT: 'x' });
+  assert.deepEqual(result, { ok: false, error: 'FILE_TOO_LARGE' });
+  assert.equal(rec, null); // claude 는 실행되지 않았다
+  assert.equal(manifestCalls, 0); // 받기까지 가지 않았다
+  assert.deepEqual(a.calls.map((c) => c.type), [MSG.RUN_HEARTBEAT, MSG.RUN_FAIL]);
+  assert.deepEqual(a.calls.at(-1).payload, { requestId: 42, reason: 'FILE_TOO_LARGE' });
+  assert.equal(fs.readFileSync(path.join(shared, 'a.md'), 'utf8'), '내가 고침');
+  assert.equal(fs.readFileSync(path.join(shared, 'new.md'), 'utf8'), '새 파일');
+});
+
+test('실행의 받기도 sharedBase 기준으로 직접 고친 공유 파일을 덮거나 지우지 않는다', async () => {
+  const a = setup();
+  const shared = path.join(roomDirOf(5), 'shared');
+  fs.mkdirSync(shared, { recursive: true });
+  fs.writeFileSync(path.join(shared, 'a.md'), '내가 고침');
+  fs.writeFileSync(path.join(shared, 'new.md'), '새 파일');
+  a.http.getManifest = async () => [{ path: 'a.md', sha256: sha('v1') }];
+  a.sharedBase = () => new Map([['a.md', sha('v1')]]);
+  const { result } = await runDone(a, { FAKE_TRANSCRIPT: 'x' });
+  assert.equal(result.ok, true);
+  assert.equal(fs.readFileSync(path.join(shared, 'a.md'), 'utf8'), '내가 고침');
+  assert.equal(fs.readFileSync(path.join(shared, 'new.md'), 'utf8'), '새 파일');
+});
+
+test('slimEvent: user 이벤트의 tool_result 본문은 앞 200자(배열이면 text 만 합쳐서), tool_use_result 는 뺀다. assistant 는 그대로', () => {
+  const big = 'A'.repeat(5000);
+  const user = { type: 'user', session_id: 's', tool_use_result: { output: big }, message: { role: 'user', content: [
+    { type: 'tool_result', tool_use_id: 'tu1', content: `Async agent launched successfully.\n${big}` },
+    { type: 'tool_result', tool_use_id: 'tu2', is_error: true, content: [{ type: 'text', text: 'x'.repeat(150) }, { type: 'image', source: {} }, { type: 'text', text: 'y'.repeat(150) }] },
+    { type: 'text', text: '다른 블록은 그대로' },
+  ] } };
+  const copy = JSON.parse(JSON.stringify(user));
+  const out = slimEvent(user);
+  assert.deepEqual(user, copy); // 원본은 건드리지 않는다
+  assert.equal('tool_use_result' in out, false);
+  const [r1, r2, t] = out.message.content;
+  assert.equal(r1.content.length, 200);
+  assert.ok(r1.content.startsWith('Async agent launched')); // 화면이 읽는 접두어
+  assert.deepEqual([r1.tool_use_id, r2.tool_use_id, r2.is_error], ['tu1', 'tu2', true]);
+  assert.equal(r2.content, `${'x'.repeat(150)}${'y'.repeat(50)}`); // text 블록만 합쳐 앞 200자
+  assert.deepEqual(t, { type: 'text', text: '다른 블록은 그대로' });
+  assert.equal(out.session_id, 's');
+  assert.equal(slimEvent({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'a', content: '😀'.repeat(150) }] } }).message.content[0].content.includes('\ud83d\n'), false);
+  const asst = { type: 'assistant', message: { content: [{ type: 'text', text: big }] } };
+  assert.equal(slimEvent(asst), asst);
+});
+
+test('서버로 올라가는 RUN_EVENT 는 tool_result 가 잘리고 tool_use_result 가 빠진다', async () => {
+  const a = setup();
+  await runDone(a, { FAKE_TRANSCRIPT: 'x', FAKE_STREAM: path.join(fx, 'stream-toolresult.jsonl') });
+  const evs = a.calls.filter((c) => c.type === MSG.RUN_EVENT).map((c) => c.payload.event);
+  const users = evs.filter((e) => e.type === 'user');
+  assert.equal(users.length, 2);
+  assert.equal('tool_use_result' in users[0], false);
+  assert.equal(users[0].message.content[0].content.length, 200);
+  assert.ok(users[0].message.content[0].content.startsWith('Async agent launched successfully.'));
+  assert.equal(users[0].message.content[0].tool_use_id, 'tu1');
+  assert.equal(users[1].message.content[0].content.length, 200);
+  const asst = evs.find((e) => e.type === 'assistant');
+  assert.equal(asst.message.content[0].text.length, 500); // assistant 는 그대로
 });
