@@ -111,6 +111,13 @@ final class ComposerModel {
         mode == .claude ? "Claude에게 보내기 (/ 명령, @ 파일)" : "사람끼리 대화 (Claude는 못 봐요)"
     }
 
+    /// 이 방 기준 코어 호출(RoomModel.req 와 같게 roomId 를 붙인다. 방이 사라져도 쓸 수 있게 room 을 거치지 않는다). 실패는 알리지 않는다
+    private func req(_ name: String, _ extra: [String: JSON] = [:]) async throws -> JSON {
+        var a = extra
+        a["roomId"] = .number(Double(roomId))
+        return try await app.call(name, .object(a), toast: false)
+    }
+
     // MARK: 첨부
 
     /// 파일을 첨부 목록에 넣는다. 폴더·2GB 넘는 파일은 토스트로 알리고 그 파일만 뺀다
@@ -270,7 +277,7 @@ final class ComposerModel {
     private func loadSkills() async -> [Complete.Skill] {
         if skillsTask == nil {
             skillsTask = Task {
-                let j = try? await app.call("listSkills", .object(["roomId": .number(Double(roomId))]), toast: false)
+                let j = try? await req("listSkills")
                 return (j?.array ?? []).map {
                     Complete.Skill(name: $0["name"]?.string ?? "", description: $0["description"]?.string ?? "", source: $0["source"]?.string ?? "")
                 }
@@ -286,7 +293,7 @@ final class ComposerModel {
         if sharedTask == nil {
             // 동기화를 기다리지 않고 매니페스트만 읽는 명령. 코어에 없거나 실패하면 nil → 빈 목록
             sharedTask = Task {
-                guard let j = try? await app.call("listSharedManifest", .object(["roomId": .number(Double(roomId))]), toast: false) else { return nil }
+                guard let j = try? await req("listSharedManifest") else { return nil }
                 return (j.array ?? []).compactMap { $0["path"]?.string }
             }
         }
@@ -300,8 +307,7 @@ final class ComposerModel {
     }
 
     private func searchRepoFiles(_ query: String) async -> [Complete.Suggestion] {
-        let args = JSON.object(["roomId": .number(Double(roomId)), "query": .string(query)])
-        guard let j = try? await app.call("listRepoFiles", args, toast: false) else { return [] }
+        guard let j = try? await req("listRepoFiles", ["query": .string(query)]) else { return [] }
         return (j.array ?? []).map {
             Complete.repoSuggestion(name: $0["name"]?.string ?? "", path: $0["path"]?.string ?? "", mention: $0["mention"]?.string ?? "")
         }
@@ -345,7 +351,7 @@ final class ComposerModel {
             if await upload(sendingList, room: room), gen == sendGen {
                 let paths = sendingList.compactMap { a in attachments.first { $0.id == a.id }?.uploaded }
                 let out = Complete.outgoing(Complete.withAttachments(typed, paths: paths), toClaude: toClaude)
-                if let sent = try? await app.call("sendMessage", .object(["roomId": .number(Double(roomId)), "text": .string(out)])), gen == sendGen {
+                if let sent = try? await room.req("sendMessage", ["text": .string(out)]), gen == sendGen {
                     room.didSend(sent)
                     clearSent(raw)
                     attachments.removeAll { a in sendingList.contains { $0.id == a.id } }

@@ -31,7 +31,8 @@ final class SideChatModel {
     private(set) var stopping = false
 
     @ObservationIgnored private unowned let app: AppModel
-    @ObservationIgnored private var eventSeq = 0
+    /// 답 조각 key 가 방 채팅(서버 이벤트 id)과 겹치지 않게 큰 수부터 센다(펼침 상태를 같은 RoomModel 에 둔다)
+    @ObservationIgnored private var eventSeq = 1_000_000_000
     @ObservationIgnored private var discarded = false
     /// 끝난 턴의 답 조각(턴 id → 묶은 결과). 질문을 칠 때·다른 턴 이벤트가 올 때마다 다시 묶지 않게 기억한다
     @ObservationIgnored private var partsCache: [Int: [ClaudePart]] = [:]

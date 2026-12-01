@@ -1,10 +1,12 @@
 import Foundation
 import Observation
 
-/// 줄마다 펼침 여부(도구·생각·서브에이전트·diff). 한 줄을 펼쳐도 그 줄만 다시 그리도록 key 마다 따로 관찰한다
+/// 줄마다 펼침 여부(도구·생각·서브에이전트·diff·묶음·할 일·조각 목록). 한 줄을 펼쳐도 그 줄만 다시 그리도록 key 마다 따로 관찰한다.
+/// 줄 안 @State 와 달리 지연 목록이 줄을 버렸다 다시 만들어도 남는다
 @MainActor
 final class OpenFlags {
-    @MainActor @Observable final class Flag { var on = false }
+    /// nil: 아직 누르지 않음(뷰가 정한 기본값을 따른다)
+    @MainActor @Observable final class Flag { var on: Bool? }
     private var flags: [String: Flag] = [:]
 
     /// 읽는 뷰가 이 key 만 관찰하도록 처음 읽을 때 만든다
@@ -15,10 +17,13 @@ final class OpenFlags {
         return f
     }
 
-    func contains(_ key: String) -> Bool { flag(key).on }
-    func toggle(_ key: String) { flag(key).on.toggle() }
-    func set(_ keys: [String], open: Bool) { for k in keys where flag(k).on != open { flag(k).on = open } }
-    func closeAll() { for f in flags.values where f.on { f.on = false } }
+    func contains(_ key: String) -> Bool { flag(key).on ?? false }
+    /// 누른 값. 아직 안 눌렀으면 nil
+    func chosen(_ key: String) -> Bool? { flag(key).on }
+    func set(_ key: String, _ open: Bool) { flag(key).on = open }
+    func toggle(_ key: String) { flag(key).on = !contains(key) }
+    func set(_ keys: [String], open: Bool) { for k in keys where contains(k) != open { flag(k).on = open } }
+    func closeAll() { for f in flags.values where f.on == true { f.on = false } }
 }
 
 struct ScrollRequest: Equatable {
@@ -76,6 +81,10 @@ final class RoomModel {
     /// 서브에이전트 카드 중 기본 펼침 상태(작업 중이면 펼침, 끝났으면 접힘)를 뒤집은 것
     @ObservationIgnored let toggledAgents = OpenFlags()
     @ObservationIgnored let openDiffs = OpenFlags()
+    /// 작업 묶음·할 일 카드를 누른 값(줄 id). 안 눌렀으면 진행 중일 때만 펼친다
+    @ObservationIgnored let openGroups = OpenFlags()
+    /// 조각 목록에서 "이전 n개 보기"·"n개 더 보기"를 누른 것(묶음 줄 id·서브에이전트 key)
+    @ObservationIgnored let shownAllParts = OpenFlags()
     var scrollRequest: ScrollRequest?
     /// 공유 파일 경로 목록(공유 파일 탭)
     var shared: [String]?

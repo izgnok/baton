@@ -12,21 +12,29 @@ private struct BottomKey: PreferenceKey {
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = min(value, nextValue()) }
 }
 
-/// 바뀌어도 화면을 다시 그리지 않는 스크롤 보조 값
-private final class ChatBox {
+/// 채팅 스크롤 따라가기 상태. 화면이 보는 값은 reading·settled 뿐이고, 나머지는 바뀌어도 화면을 다시 그리지 않는다
+@Observable
+private final class ChatScroll {
+    /// 위로 굴려 이전 내용을 읽는 중. 이때는 새 내용이 와도 따라 내려가지 않는다.
+    /// 지연 목록(LazyVStack)은 화면 밖 아래 줄도 미리 만들어 onAppear 로는 맨 아래인지 알 수 없다
+    var reading = false
+    /// 방에 들어온 뒤 맨 아래로 자리를 잡았다. 그 전에는 목록을 숨긴다(맨 위가 먼저 그려졌다가 맨 아래로 번쩍이지 않게)
+    var settled: Bool
     /// 맨 아래로 맞추는 예약(하나만 둔다)
-    var follow: Task<Void, Never>?
-    var following = false
-    var followSerial = 0
+    @ObservationIgnored var follow: Task<Void, Never>?
+    @ObservationIgnored var following = false
+    @ObservationIgnored var followSerial = 0
     /// 마지막으로 코드가 scrollTo 를 부른 때(그 직후의 위치 변화는 사용자가 한 게 아니다)
-    var lastAuto = Date.distantPast
+    @ObservationIgnored var lastAuto = Date.distantPast
     /// 사용자가 마지막으로 휠·스크롤바를 움직인 시각(그 직후에는 다시 맞추기로 끌어당기지 않는다)
-    var lastUser = Date.distantPast
-    weak var window: NSWindow?
+    @ObservationIgnored var lastUser = Date.distantPast
+    @ObservationIgnored weak var window: NSWindow?
     /// 사용자가 위로 스크롤했다(맨 아래 줄이 충분히 벗어나면 읽는 중)
-    var scrolledUp = false
-    var bottomY: CGFloat = .infinity
-    var topVisible = false
+    @ObservationIgnored var scrolledUp = false
+    @ObservationIgnored var bottomY: CGFloat = .infinity
+    @ObservationIgnored var topVisible = false
+
+    init(settled: Bool) { self.settled = settled }
 }
 
 /// 스크롤 칸 안에 두는 보이지 않는 뷰. 채팅 창을 알려 주고, 스크롤바 드래그 등 사용자가 위로 스크롤한 것을 알린다
@@ -82,13 +90,8 @@ struct ChatView: View {
     @Local private var width: CGFloat = 760
     /// 채팅 칸 크기·창 안 위치(휠이 이 칸 위에서 굴렀는지 본다)
     @Local private var frame: CGRect = .zero
-    /// 위로 굴려 이전 내용을 읽는 중. 이때는 새 내용이 와도 따라 내려가지 않는다.
-    /// 지연 목록(LazyVStack)은 화면 밖 아래 줄도 미리 만들어 onAppear 로는 맨 아래인지 알 수 없다
-    @Local private var reading = false
     @Local private var wheelMonitor: Any?
-    @Local private var box = ChatBox()
-    /// 방에 들어온 뒤 맨 아래로 자리를 잡았다. 그 전에는 목록을 숨긴다(맨 위가 먼저 그려졌다가 맨 아래로 번쩍이지 않게)
-    @Local private var settled = AppModel.capturing // 캡처는 장면을 바로 찍는다
+    @Local private var scroll = ChatScroll(settled: AppModel.capturing) // 캡처는 장면을 바로 찍는다
 
     var body: some View {
         ScrollViewReader { proxy in
@@ -105,13 +108,13 @@ struct ChatView: View {
                     Color.clear.frame(height: 20).id("bottom")
                         .background(GeometryReader { g in Color.clear.preference(key: BottomKey.self, value: g.frame(in: .named("chat")).minY) })
                 }
-                .background(ScrollProbe(onWindow: { box.window = $0 }, onScrollUp: { userScrolledUp() }))
+                .background(ScrollProbe(onWindow: { scroll.window = $0 }, onScrollUp: { userScrolledUp() }))
                 .padding(.horizontal, 20)
                 .environment(\.chatWidth, max(320, width - 40))
                 .environment(model)
             }
             // 메시지는 위에서부터 쌓는다(defaultScrollAnchor 를 바꾸면 스크롤 도중 위치를 다시 계산해 위로 안 올라가는 일이 있었다)
-            .opacity(settled ? 1 : 0)
+            .opacity(scroll.settled ? 1 : 0)
             .coordinateSpace(name: "chat")
             .background(GeometryReader { g in
                 Color.clear.preference(key: WidthKey.self, value: g.size.width)
@@ -122,41 +125,41 @@ struct ChatView: View {
             // 맨 아래 줄이 실제로 화면 안에 들어오면 다시 따라간다.
             // 맨 아래 줄이 화면 위쪽 밖이면(짐작한 높이로 내려갔다가 내용 아래 빈 곳에 섬) 다시 맨 아래로 맞춘다
             .onPreferenceChange(BottomKey.self) { y in
-                box.bottomY = y
+                scroll.bottomY = y
                 if y <= frame.height + 40 {
-                    if reading { reading = false }
-                    box.scrolledUp = false
+                    if scroll.reading { scroll.reading = false }
+                    scroll.scrolledUp = false
                     // 첫 페이지가 한 화면보다 짧아 맨 위 줄이 계속 보이면 이전 기록을 더 불러온다(맨 위 줄이 새로 나타날 때만으로는 부족하다)
-                    if y <= frame.height, box.topVisible, model.loaded, model.hasMore { Task { await model.loadOlder() } }
-                } else if ChatFollow.isReading(scrolledUp: box.scrolledUp, bottomY: y, viewportHeight: frame.height) {
-                    box.scrolledUp = false
-                    reading = true
+                    if y <= frame.height, scroll.topVisible, model.loaded, model.hasMore { Task { await model.loadOlder() } }
+                } else if ChatFollow.isReading(scrolledUp: scroll.scrolledUp, bottomY: y, viewportHeight: frame.height) {
+                    scroll.scrolledUp = false
+                    scroll.reading = true
                 }
                 // 글을 끌어 고르는 동안은 맞추지 않는다(끝점이 움직인다)
                 if model.selection.dragging { return }
-                if y < -20, !reading, !box.following { scrollToBottom(proxy, retry: false, delay: 30) }
+                if y < -20, !scroll.reading, !scroll.following { scrollToBottom(proxy, retry: false, delay: 30) }
                 // 맨 아래를 따라가는 중인데(사용자가 올리지 않음) 진행 줄·펼친 묶음 높이가 늦게 늘어 맨 아래 여백이 화면 밖으로 밀렸으면 다시 맞춘다.
                 // 새 이벤트가 한참 안 오는 동안(생각하는 중) 애매한 위치에 멈춰 있지 않게
-                else if settled, y > frame.height + 2, !reading, !box.scrolledUp, !box.following, Date().timeIntervalSince(box.lastUser) > 0.5 {
+                else if scroll.settled, y > frame.height + 2, !scroll.reading, !scroll.scrolledUp, !scroll.following, Date().timeIntervalSince(scroll.lastUser) > 0.5 {
                     scrollToBottom(proxy, retry: false, delay: 16)
                 }
             }
             .onAppear {
                 watchWheel()
                 // 빈 방·읽기 실패처럼 맨 아래로 갈 일이 없어도 오래 숨기지 않는다
-                Task { try? await Task.sleep(for: .milliseconds(600)); settled = true }
+                Task { try? await Task.sleep(for: .milliseconds(600)); scroll.settled = true }
             }
             .onDisappear { if let m = wheelMonitor { NSEvent.removeMonitor(m) }; wheelMonitor = nil }
             .onChange(of: model.version) {
-                guard ChatFollow.shouldFollow(stick: model.stick, atBottom: !reading), !model.selection.dragging else { return }
+                guard ChatFollow.shouldFollow(stick: model.stick, atBottom: !scroll.reading), !model.selection.dragging else { return }
                 // 방 열기·내가 보낸 직후만 높이가 잡힐 때까지 다시 맞춘다. 답이 흘러올 때는 한 번만
                 let stick = model.stick
-                if stick { reading = false }
+                if stick { scroll.reading = false }
                 scrollToBottom(proxy, retry: stick)
                 model.stick = false
             }
             // 위로 올려 읽기 시작하면 예약된 맨 아래 이동을 멈춘다
-            .onChange(of: reading) { if reading { box.follow?.cancel(); box.following = false } }
+            .onChange(of: scroll.reading) { if scroll.reading { scroll.follow?.cancel(); scroll.following = false } }
             .onChange(of: model.olderSerial) {
                 guard let id = model.olderAnchor else { return }
                 Task {
@@ -166,16 +169,16 @@ struct ChatView: View {
             }
             // 위로 올려 읽는 중이면 맨 아래로 가는 버튼(작업 중이면 점 세 개, 올리면 ↓)
             .overlay(alignment: .bottom) {
-                if reading {
+                if scroll.reading {
                     JumpToBottomButton(working: model.hasRunningRequest) {
-                        reading = false
+                        scroll.reading = false
                         scrollToBottom(proxy, retry: true)
                     }
                     .padding(.bottom, 16)
                     .transition(.opacity)
                 }
             }
-            .animation(.easeOut(duration: 0.15), value: reading)
+            .animation(.easeOut(duration: 0.15), value: scroll.reading)
             .onChange(of: model.scrollRequest) { _, req in
                 guard let req else { return }
                 Task {
@@ -204,10 +207,10 @@ struct ChatView: View {
         .frame(maxWidth: .infinity, minHeight: 20)
         .padding(.bottom, 8)
         .onAppear {
-            box.topVisible = true
+            scroll.topVisible = true
             if !model.stick { Task { await model.loadOlder() } }
         }
-        .onDisappear { box.topVisible = false }
+        .onDisappear { scroll.topVisible = false }
     }
 
     /// Claude 줄은 간격을 안에서 준다(세로줄이 끊기지 않게)
@@ -220,11 +223,11 @@ struct ChatView: View {
         guard wheelMonitor == nil else { return }
         wheelMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { e in
             // 미리보기 창 등 다른 창의 휠은 무시한다
-            if box.window == nil || e.window === box.window, let h = e.window?.contentView?.bounds.height {
+            if scroll.window == nil || e.window === scroll.window, let h = e.window?.contentView?.bounds.height {
                 let p = CGPoint(x: e.locationInWindow.x, y: h - e.locationInWindow.y)
                 if frame.contains(p) {
-                    box.lastUser = Date()
-                    if e.scrollingDeltaY > 0 { reading = true }
+                    scroll.lastUser = Date()
+                    if e.scrollingDeltaY > 0 { scroll.reading = true }
                 }
             }
             return e
@@ -234,37 +237,37 @@ struct ChatView: View {
     /// 사용자가 스크롤바 등으로 위로 올렸다. 맨 아래 줄이 화면 아래로 충분히 벗어나 있으면 읽는 중
     private func userScrolledUp() {
         // 코드가 방금 맨 아래로 맞춘 직후의 흔들림은 사용자가 한 게 아니다
-        guard Date().timeIntervalSince(box.lastAuto) > 0.15 else { return }
-        box.lastUser = Date()
-        box.scrolledUp = true
-        if ChatFollow.isReading(scrolledUp: true, bottomY: box.bottomY, viewportHeight: frame.height) {
-            box.scrolledUp = false
-            reading = true
+        guard Date().timeIntervalSince(scroll.lastAuto) > 0.15 else { return }
+        scroll.lastUser = Date()
+        scroll.scrolledUp = true
+        if ChatFollow.isReading(scrolledUp: true, bottomY: scroll.bottomY, viewportHeight: frame.height) {
+            scroll.scrolledUp = false
+            scroll.reading = true
         }
     }
 
     /// 지연 목록은 아직 안 만든 줄의 높이를 짐작으로 두므로, 내려간 뒤 실제 높이가 잡힐 때마다 다시 맞춘다(retry).
     /// 목표는 마지막 줄(맨 아래 여백 줄은 짐작 위치가 내용 밖일 수 있다). 예약은 하나만 두고 새로 부르면 앞 것을 취소한다
     private func scrollToBottom(_ proxy: ScrollViewProxy, retry: Bool, delay: Int = 50) {
-        box.follow?.cancel()
-        box.followSerial += 1
-        let serial = box.followSerial
-        box.following = true
-        box.follow = Task {
-            defer { if box.followSerial == serial { box.following = false } }
+        scroll.follow?.cancel()
+        scroll.followSerial += 1
+        let serial = scroll.followSerial
+        scroll.following = true
+        scroll.follow = Task {
+            defer { if scroll.followSerial == serial { scroll.following = false } }
             // 아직 숨겨 둔 첫 자리 잡기는 바로(다음 프레임) 맞추고, 한 프레임 더 기다려 높이가 잡힌 뒤 보인다
-            let first = settled ? delay : 16
+            let first = scroll.settled ? delay : 16
             for ms in retry ? [first, 150, 300] : [first] {
                 try? await Task.sleep(for: .milliseconds(ms))
-                guard !Task.isCancelled, !reading else { settled = true; return }
-                box.lastAuto = Date()
+                guard !Task.isCancelled, !scroll.reading else { scroll.settled = true; return }
+                scroll.lastAuto = Date()
                 if let last = model.rows.last?.id { proxy.scrollTo(last, anchor: .bottom) } else { proxy.scrollTo("bottom", anchor: .bottom) }
                 // 마지막 줄 아래 여백까지 보이게(마지막 줄만 맞추면 화면 끝에 걸친다). 여백 줄은 마지막 줄 바로 뒤라 위치 짐작이 틀리지 않는다
                 proxy.scrollTo("bottom", anchor: .bottom)
-                if !settled {
+                if !scroll.settled {
                     try? await Task.sleep(for: .milliseconds(32))
                     if let last = model.rows.last?.id { proxy.scrollTo(last, anchor: .bottom) }
-                    settled = true
+                    scroll.settled = true
                 }
             }
         }
