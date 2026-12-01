@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// 사람 메시지. 내 것은 오른쪽 진녹 상자, 남의 것은 왼쪽 카드 상자 + 위에 사람별 이름 색. 같은 사람 연속이면 이름·아바타 생략(CH2)
+/// 사람 메시지. 모두 오른쪽, 위에 이름. 내 것은 진녹 상자, 남의 것은 카드 상자 + 사람별 이름 색. 같은 사람 연속이면 이름·아바타 생략(CH2)
 struct HumanMessageView: View {
     let model: RoomModel
     let m: ChatMessage
@@ -37,30 +37,27 @@ struct HumanMessageView: View {
     }
 
     private var mineBody: some View {
-        VStack(alignment: .trailing, spacing: 4) {
-            HStack(alignment: .bottom, spacing: 8) {
-                time
-                MaxWidth(limit: bubbleLimit) {
-                    bubbleText.background(RoundedRectangle(cornerRadius: Theme.radius).fill(Theme.mine))
-                }
-                if continuing { Color.clear.frame(width: 32, height: 1) } else { avatar }
-            }
-            if let meta { RequestMeta(model: model, m: meta, mine: meta.userId == model.me).padding(.trailing, 40) }
+        layout(nameColor: Theme.accentText) {
+            bubbleText.background(RoundedRectangle(cornerRadius: Theme.radius).fill(Theme.mine))
         }
-        .frame(maxWidth: .infinity, alignment: .trailing)
     }
 
-    /// 남의 말도 오른쪽(왼쪽은 Claude 만). 이름·사람별 색·카드 상자로 내 말과 구분한다
+    /// 남의 말도 오른쪽(왼쪽은 Claude 만). 사람별 색·카드 상자로 내 말과 구분한다
     private var otherBody: some View {
+        layout(nameColor: Theme.personText[idx]) { bubbleText.boxed() }
+    }
+
+    /// 내 말·남의 말 공통 배치: 이름(연속이면 생략) · 시각 + 상자 · 아바타 · 상태 줄
+    private func layout<B: View>(nameColor: Color, @ViewBuilder bubble: () -> B) -> some View {
         VStack(alignment: .trailing, spacing: 4) {
             HStack(alignment: .top, spacing: 8) {
                 VStack(alignment: .trailing, spacing: 4) {
                     if !continuing {
-                        Text(m.userName ?? "알 수 없음").typo(.uiStrong).foregroundStyle(Theme.personText[idx]).lineLimit(1)
+                        Text(m.userName ?? "알 수 없음").typo(.uiStrong).foregroundStyle(nameColor).lineLimit(1)
                     }
                     HStack(alignment: .bottom, spacing: 8) {
                         time
-                        MaxWidth(limit: bubbleLimit) { bubbleText.boxed() }
+                        MaxWidth(limit: bubbleLimit) { bubble() }
                     }
                 }
                 if continuing { Color.clear.frame(width: 32, height: 1) } else { avatar }
@@ -81,11 +78,8 @@ struct RequestMeta: View {
         // 첫 답은 끝났고 백그라운드 작업만 도는 중: 칩·[중단] 없이 끝난 요청처럼 둔다(작업별 중단은 백그라운드 칸에서)
         let answered = m.status == "running" && m.answeredAt != nil
         HStack(spacing: 8) {
-            if !answered { StatusBadge(status: m.status) }
-            if (m.status == "failed" || m.status == "held"), let err = m.error {
-                let text = Format.failText(err)
-                Text(text).typo(.ui).foregroundStyle(Theme.dangerText).lineLimit(1).truncationMode(.tail).help(text)
-            }
+            // 실패·보류 사유는 칩에 마우스를 올리면 보인다
+            if !answered { StatusBadge(status: m.status).help((m.status == "failed" || m.status == "held") ? m.error.map(Format.failText) ?? "" : "") }
             if m.status == "queued", mine, !m.body.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("/"), model.hasRunningRequest {
                 Button("지금 보내기") { model.inject(m.id) }.buttonStyle(.baton(.soft, .small)).help("실행 중인 Claude 가 다음 단계에서 읽고 같은 답에 반영해요")
             }
