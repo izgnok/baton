@@ -85,6 +85,8 @@ struct ChatView: View {
     @Local private var reading = false
     @Local private var wheelMonitor: Any?
     @Local private var box = ChatBox()
+    /// 방에 들어온 뒤 맨 아래로 자리를 잡았다. 그 전에는 목록을 숨긴다(맨 위가 먼저 그려졌다가 맨 아래로 번쩍이지 않게)
+    @Local private var settled = AppModel.capturing // 캡처는 장면을 바로 찍는다
 
     var body: some View {
         ScrollViewReader { proxy in
@@ -105,6 +107,7 @@ struct ChatView: View {
                 .environment(model)
             }
             // 메시지는 위에서부터 쌓는다(defaultScrollAnchor 를 바꾸면 스크롤 도중 위치를 다시 계산해 위로 안 올라가는 일이 있었다)
+            .opacity(settled ? 1 : 0)
             .coordinateSpace(name: "chat")
             .background(GeometryReader { g in
                 Color.clear.preference(key: WidthKey.self, value: g.size.width)
@@ -127,7 +130,11 @@ struct ChatView: View {
                 }
                 if y < -20, !reading, !box.following { scrollToBottom(proxy, retry: false, delay: 30) }
             }
-            .onAppear { watchWheel() }
+            .onAppear {
+                watchWheel()
+                // 빈 방·읽기 실패처럼 맨 아래로 갈 일이 없어도 오래 숨기지 않는다
+                Task { try? await Task.sleep(for: .milliseconds(600)); settled = true }
+            }
             .onDisappear { if let m = wheelMonitor { NSEvent.removeMonitor(m) }; wheelMonitor = nil }
             .onChange(of: model.version) {
                 guard ChatFollow.shouldFollow(stick: model.stick, atBottom: !reading) else { return }
@@ -230,11 +237,18 @@ struct ChatView: View {
         box.following = true
         box.follow = Task {
             defer { if box.followSerial == serial { box.following = false } }
-            for ms in retry ? [delay, 150, 300] : [delay] {
+            // 아직 숨겨 둔 첫 자리 잡기는 바로(다음 프레임) 맞추고, 한 프레임 더 기다려 높이가 잡힌 뒤 보인다
+            let first = settled ? delay : 16
+            for ms in retry ? [first, 150, 300] : [first] {
                 try? await Task.sleep(for: .milliseconds(ms))
-                guard !Task.isCancelled, !reading else { return }
+                guard !Task.isCancelled, !reading else { settled = true; return }
                 box.lastAuto = Date()
                 if let last = model.rows.last?.id { proxy.scrollTo(last, anchor: .bottom) } else { proxy.scrollTo("bottom", anchor: .bottom) }
+                if !settled {
+                    try? await Task.sleep(for: .milliseconds(32))
+                    if let last = model.rows.last?.id { proxy.scrollTo(last, anchor: .bottom) }
+                    settled = true
+                }
             }
         }
     }
