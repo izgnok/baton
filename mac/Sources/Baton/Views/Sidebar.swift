@@ -37,14 +37,13 @@ struct Sidebar: View {
     private static var capturing: Bool { ProcessInfo.processInfo.environment["BATON_SCREENSHOT"] != nil }
 
     enum SidebarSheet: Identifiable {
-        case create, join, newCategory
+        case create, newCategory
         case renameCategory(SidebarCategory), deleteCategory(SidebarCategory)
         case renameRoom(SidebarRoom), leaveRoom(SidebarRoom)
 
         var id: String {
             switch self {
             case .create: "create"
-            case .join: "join"
             case .newCategory: "newCategory"
             case .renameCategory(let c): "renameCategory\(c.id)"
             case .deleteCategory(let c): "deleteCategory\(c.id)"
@@ -63,23 +62,19 @@ struct Sidebar: View {
     var body: some View {
         VStack(spacing: 0) {
             Color.clear.frame(height: 40) // 신호등 버튼 자리
-            HStack(spacing: 6) {
-                Button("초대 코드로 참가") { sheet = .join }.buttonStyle(.baton(.secondary, .small))
-                Spacer(minLength: 0)
-                Button { sheet = .create } label: {
-                    Image(systemName: "plus").font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.sub)
-                        .frame(width: 24, height: 24).contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .help("새 방 만들기")
-                .accessibilityLabel("새 방 만들기")
-            }
-            .padding(.horizontal, 12)
-            .padding(.bottom, 8)
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 2) {
-                    homeRow
+                    HStack(spacing: 2) {
+                        homeRow
+                        Button { sheet = .create } label: {
+                            Image(systemName: "plus").font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.sub)
+                                .frame(width: 28, height: 28).contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .help("새 방 만들기")
+                        .accessibilityLabel("새 방 만들기")
+                    }
                     if loadFailed { loadFailedRow }
                     ForEach(sections, id: \.key) { section in sectionView(section) }
                 }
@@ -309,16 +304,6 @@ struct Sidebar: View {
                 onSubmit: { v in
                     let room = try await app.call("createRoom", .object(["name": .string(v["name"] ?? "")]), toast: false)
                     app.toast("방을 만들었어요")
-                    if let id = room["id"]?.int { app.openRoom(id) }
-                })
-        case .join:
-            FormSheet(
-                title: "초대 코드를 입력해 주세요", submitLabel: "참가하기",
-                fields: [.init(id: "code", label: "초대 코드", placeholder: "ABC123")],
-                errors: ["NOT_FOUND": "초대 코드를 찾을 수 없어요"],
-                onSubmit: { v in
-                    let room = try await app.call("joinRoom", .object(["inviteCode": .string(v["code"] ?? "")]), toast: false)
-                    app.toast("방에 참가했어요")
                     if let id = room["id"]?.int { app.openRoom(id) }
                 })
         case .newCategory:

@@ -53,6 +53,7 @@ struct HomeView: View {
     let app: AppModel
     @Local private var publicRooms: [PublicRoomItem] = []
     @Local private var joining: Int?
+    @Local private var joinCodeOpen = false
     private var login: ClaudeLoginRun { .shared }
     @Local private var checking = false
 
@@ -83,7 +84,7 @@ struct HomeView: View {
                 VStack(alignment: .leading, spacing: 0) {
                     Text("홈").typo(.title).foregroundStyle(Theme.text).padding(.top, 8).padding(.bottom, 16)
                     if let c = app.claude { claudeCard(c).padding(.bottom, 24) }
-                    if !publicRooms.isEmpty { publicList }
+                    publicList
                 }
                 .frame(maxWidth: 520)
                 .padding(.horizontal, 24)
@@ -142,7 +143,14 @@ struct HomeView: View {
 
     private var publicList: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("참가할 수 있는 방").typo(.heading).foregroundStyle(Theme.text)
+            HStack {
+                Text("참가할 수 있는 방").typo(.heading).foregroundStyle(Theme.text)
+                Spacer(minLength: 8)
+                Button("초대 코드로 참가") { joinCodeOpen = true }.buttonStyle(.baton(.secondary, .small))
+            }
+            if publicRooms.isEmpty {
+                Text("초대 코드 없이 들어갈 수 있는 공개 방이 없어요").typo(.ui).foregroundStyle(Theme.sub)
+            }
             ForEach(publicRooms) { r in
                 HStack(spacing: 12) {
                     VStack(alignment: .leading, spacing: 4) {
@@ -157,6 +165,18 @@ struct HomeView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .card()
             }
+        }
+        .sheet(isPresented: $joinCodeOpen) {
+            FormSheet(
+                title: "초대 코드를 입력해 주세요", submitLabel: "참가하기",
+                fields: [.init(id: "code", label: "초대 코드", placeholder: "ABC123")],
+                errors: ["NOT_FOUND": "초대 코드를 찾을 수 없어요"],
+                onSubmit: { v in
+                    let room = try await app.call("joinRoom", .object(["inviteCode": .string(v["code"] ?? "")]), toast: false)
+                    app.toast("방에 참가했어요")
+                    app.roomsVersion += 1
+                    if let id = room["id"]?.int { app.openRoom(id) }
+                })
         }
     }
 
