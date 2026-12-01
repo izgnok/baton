@@ -13,7 +13,7 @@ const LIMIT = /usage limit|hit your limit|limit reached/i;
  * 살아 있는 백그라운드마다 stop_task 를 보내고 stdin 을 닫는다. claude -p 는 백그라운드가 남으면 stdin 이 닫혀도 안 끝나므로, idleKillMs 안에 안 끝나면 프로세스를 죽인다(답은 이미 나왔으니 결과는 성공으로 돌려준다)
  * onControl(fn): fn(subtype, payload) 로 제어 요청(stop_task 등)을 보내고 응답을 기다린다 — 실패는 Error(error|TIMEOUT|NOT_RUNNING)
  * @param {{cwd: string, prompt: string, sessionId?: string, fork?: boolean, addDirs?: string[], systemPrompt?: string,
- *   mcpConfigPath?: string, permissionMode?: string, model?: string, effort?: string, env?: Record<string, string>, allowedTools?: string[],
+ *   mcpConfigPath?: string, permissionMode?: string, model?: string, effort?: string, env?: Record<string, string>, allowedTools?: string[], tools?: string[],
  *   onEvent?: (e: object) => void,
  *   onInject?: (inject: (text: string, uuid?: string) => boolean) => void,
  *   onControl?: (control: (subtype: string, payload?: object) => Promise<object>) => void, idleCloseMs?: number, idleKillMs?: number, controlTimeoutMs?: number,
@@ -21,14 +21,14 @@ const LIMIT = /usage limit|hit your limit|limit reached/i;
  * @returns {Promise<{sessionId: string|null, result: string, permissionDenials: unknown[]}>}
  */
 export function runClaude({
-  cwd, prompt, sessionId, fork = false, addDirs = [], systemPrompt, mcpConfigPath, permissionMode, model, effort, env = {}, allowedTools = [],
+  cwd, prompt, sessionId, fork = false, addDirs = [], systemPrompt, mcpConfigPath, permissionMode, model, effort, env = {}, allowedTools = [], tools = [],
   onEvent = () => {}, onInject, onControl, idleCloseMs = 30 * 60 * 1000, idleKillMs = 10000, controlTimeoutMs = 10000, claudeBin = process.env.CLAUDE_BIN || 'claude', signal,
 }) {
   // --forward-subagent-text: 서브에이전트의 글·도구 사용을 parent_tool_use_id 와 함께 받는다
   const streamInput = !prompt.trimStart().startsWith('/');
   const args = ['-p', ...(streamInput ? ['--input-format', 'stream-json'] : []), '--output-format', 'stream-json', '--verbose',
     ...(streamInput ? ['--replay-user-messages'] : []), '--forward-subagent-text',
-    '--chrome']; // -p 에선 Claude in Chrome 이 기본으로 꺼져 있다(확장이 없는 맥은 도구가 연결 실패로 답할 뿐)
+    ...(tools.length ? ['--tools', tools.join(',')] : ['--chrome'])]; // -p 에선 Claude in Chrome 이 기본으로 꺼져 있다(확장이 없는 맥은 도구가 연결 실패로 답할 뿐). 도구를 정해 주면(사이드 채팅) 붙이지 않는다
   if (sessionId) args.push('--resume', sessionId);
   if (sessionId && fork) args.push('--fork-session'); // 이어 받되 새 세션으로 갈라진다
   for (const d of addDirs) args.push('--add-dir', d);

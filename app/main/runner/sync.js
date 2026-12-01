@@ -30,7 +30,7 @@ export function conflictName(p, now = new Date(), taken = () => false) {
 const claudeHome = () => process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude');
 
 // 임시 파일에 쓰고 rename 으로 교체
-function writeAtomic(file, data) {
+export function writeAtomic(file, data) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const tmp = path.join(path.dirname(file), `.tmp-${randomBytes(6).toString('hex')}`);
   try {

@@ -23,6 +23,7 @@ import { worktreePath, removeWorktree, discardWorktree, listRepoFiles, repairWor
 import { syncRepoCode, updateRoomRef } from './runner/codeSync.js';
 import { snapshot as stateSnapshot } from './runner/codeState.js';
 import { createRoomTools } from './roomTools.js';
+import { createSideChats } from './sideChat.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -543,6 +544,15 @@ export function createService({ emit, relaunch }) {
   }
 
   const stateOf = async (roomId) => roomCache.get(roomId) ?? await fetchState(roomId);
+  // 사이드 채팅: 방 세션을 갈라 이 맥에서만 읽기 전용으로 묻는다(서버로 보내지 않음)
+  const sideChats = createSideChats({
+    emit: toRenderer,
+    getHttp: () => { if (!client) throw new Error('NOT_CONNECTED'); return client.http; },
+    roomDirOf,
+    isRunning: (roomId) => runningRooms.has(roomId),
+    stateOf,
+    modelOf: (roomId, state) => effectiveModel(config, roomId, state?.room),
+  });
 
   // 방 레포들의 작업 폴더를 지운다. 안 올린 변경이 있어 남긴 것만 목록으로 돌려준다
   async function cleanWorktrees(roomId, repos) {
@@ -694,6 +704,8 @@ export function createService({ emit, relaunch }) {
     retry: (a) => req(MSG.REQUEST_RETRY, a),
     cancelRequest: (a) => req(MSG.REQUEST_CANCEL, a),
     injectRequest: (a) => req(MSG.REQUEST_INJECT, a),
+    sideAsk: (a) => sideChats.ask(a),
+    sideStop: (a) => sideChats.stop(a),
     checkRepos,
     listReadDirs: ({ roomId }) => config.rooms[roomId]?.readDirs ?? [],
     addReadDir: ({ roomId, path: p }) => {

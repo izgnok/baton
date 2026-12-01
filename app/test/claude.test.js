@@ -290,6 +290,14 @@ test('제어 요청: error 응답은 Error(error), 응답이 없으면 TIMEOUT, 
   await assert.rejects(h.ctl('stop_task', { task_id: 't1' }), { message: 'NOT_RUNNING' });
 });
 
+test('tools 를 주면 --tools 로 넘기고 --chrome 은 붙이지 않는다', async () => {
+  const { rec } = await run('stream-ok.jsonl', { tools: ['Read', 'Grep'] });
+  const i = rec.argv.indexOf('--tools');
+  assert.ok(i > 0);
+  assert.equal(rec.argv[i + 1], 'Read,Grep');
+  assert.ok(!rec.argv.includes('--chrome'));
+});
+
 test('유휴 닫기: 백그라운드가 남은 채 idleCloseMs 동안 새 이벤트가 없으면 stdin 을 닫아 끝난다', async () => {
   const h = runBg({ pre: [bgChanged({ task_id: 't1', task_type: 'local_agent', description: 'd' }), RESULT], idleCloseMs: 300 });
   await h.promise;
