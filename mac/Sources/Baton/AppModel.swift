@@ -89,6 +89,8 @@ final class AppModel {
     var roomEvents: [Int: [CoreEvent]] = [:]
     /// 답을 기다리는 승인 질문(맨 앞이 지금 뜬 시트)
     private(set) var approvals: [ApprovalRequest] = []
+    /// 이 맥에서 도는 실행의 Claude 선택 창 질문(채팅 안 질문 카드가 tool_use id 로 찾는다)
+    private(set) var questions: [ApprovalRequest] = []
     /// 업데이트 적용 중(띠·시트 버튼이 함께 쓴다)
     var updating = false
     /// 지금 열린 시트(승인 창 제외). 시트가 trackSheet 로 알려 온다
@@ -381,12 +383,19 @@ final class AppModel {
             if e.name == "side:event" { s.ingest(p["event"] ?? .null) } else { s.finish(ok: p["ok"]?.bool == true, error: p["error"]?.string) }
         case "approval:ask":
             guard let r = ApprovalRequest(p) else { break }
-            approvals.append(r)
-            approvalPresenter.sync(self)
+            if r.isQuestion {
+                questions.append(r)
+                // 다른 방을 보고 있으면 알린다(카드는 그 방 채팅 안에 있다)
+                if currentRoom?.roomId != r.roomId { toast("‘\(r.roomId.flatMap { roomNames[$0] } ?? "방")’에서 Claude가 질문했어요") }
+            } else {
+                approvals.append(r)
+                approvalPresenter.sync(self)
+            }
             if let rid = r.roomId, roomNames[rid] == nil { Task { await loadRoomNames() } }
         case "approval:close":
             let rid = p["requestId"]?.int
             approvals.removeAll { $0.requestId == rid }
+            questions.removeAll { $0.requestId == rid }
             approvalPresenter.sync(self)
         case "conn:status":
             connected = p["connected"]?.bool ?? true
@@ -514,6 +523,14 @@ final class AppModel {
         case .update: showUpdateDetail = false
         default: break
         }
+    }
+
+    /// 질문 카드의 [제출](answers: 질문 문구 → 답 글)·[건너뛰기](nil)
+    func answerQuestion(_ r: ApprovalRequest, answers: [String: String]?) {
+        questions.removeAll { $0.id == r.id }
+        var args: [String: JSON] = ["id": .string(r.id), "decision": .string(answers == nil ? "deny" : "allow")]
+        if let answers { args["answers"] = .object(answers.mapValues { .string($0) }) }
+        Task { _ = try? await call("answerApproval", .object(args), toast: false) }
     }
 
     /// 승인 시트의 [허용]·[거부]

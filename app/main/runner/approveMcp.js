@@ -22,6 +22,13 @@ async function decide({ tool_name: toolName, input, tool_use_id: toolUseId }) {
     return deny('승인 창에 연결하지 못했습니다');
   }
   const body = res.ok ? await res.json().catch(() => null) : null;
+  // 선택 창(AskUserQuestion): 고른 답을 questions 원본과 함께 돌려준다(질문 문구 → 고른 라벨, 여러 개는 ", ", 기타는 쓴 글)
+  if (toolName === 'AskUserQuestion') {
+    if (body?.decision === 'allow' && body.answers && typeof body.answers === 'object') {
+      return { behavior: 'allow', updatedInput: { ...input, answers: body.answers } };
+    }
+    return deny(body?.decision === 'deny' ? '사용자가 질문에 답하지 않고 건너뛰었습니다. 질문 없이 진행하거나 글로 물어보세요' : '질문 창에 연결하지 못했습니다');
+  }
   if (body?.decision === 'allow') return { behavior: 'allow', updatedInput: input };
   return deny(body?.decision === 'deny' ? '사용자가 거부했습니다' : '승인 창에 연결하지 못했습니다');
 }

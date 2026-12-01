@@ -37,8 +37,8 @@ export function runClaude({
   if (permissionMode) args.push('--permission-mode', permissionMode);
   if (model) args.push('--model', model);
   if (effort) args.push('--effort', effort);
-  // 화면 없는 -p 실행이라 선택 창(AskUserQuestion)이 뜨지 않고 답이 없어 멈춘다. 물을 땐 답글로 묻게 막는다
-  args.push('--disallowedTools', 'AskUserQuestion');
+  // 선택 창(AskUserQuestion)은 승인 다리(--permission-prompt-tool)로 받아 채팅 안 질문 카드로 묻는다. 다리가 없는 실행은 답할 곳이 없어 막는다
+  if (!mcpConfigPath) args.push('--disallowedTools', 'AskUserQuestion');
   if (allowedTools.length) args.push('--allowedTools', ...allowedTools);
 
   return new Promise((resolve, reject) => {

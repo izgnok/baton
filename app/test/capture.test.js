@@ -10,12 +10,12 @@ const appDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 const NAMES = [
   '01-login', '02-rooms', '03-room-chat', '03b-room-code', '03c-room-people', '08-approval',
-  '04-room-repos', '05-shared-md', '06-shared-html', '07-members', '11-pick-menu', '12-side-chat', '09-autocomplete', '09b-autocomplete-mention', '10-update',
+  '04-room-repos', '05-shared-md', '06-shared-html', '07-members', '11-pick-menu', '12-side-chat', '09-autocomplete', '09b-autocomplete-mention', '10-update', '13-question',
   '02-rooms-dark', '03-room-chat-dark', '03b-room-code-dark', '03c-room-people-dark', '08-approval-dark',
   '04-room-repos-dark', '07-members-dark', '09-autocomplete-dark',
 ];
 
-test('capture: 23개 장면이 정해진 순서로 오고 capture:done ok:true', { timeout: 90000 }, async () => {
+test('capture: 24개 장면이 정해진 순서로 오고 capture:done ok:true', { timeout: 90000 }, async () => {
   const out = fs.mkdtempSync(path.join(os.tmpdir(), 'rooms-capture-test-'));
   const env = { ...process.env, BATON_SCREENSHOT: out, BATON_NO_BACKGROUND: '1' };
   delete env.BATON_HOME;

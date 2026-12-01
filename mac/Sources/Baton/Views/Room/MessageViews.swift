@@ -199,7 +199,7 @@ struct RequestMeta: View {
                 Button("다시 보내기") { model.retry(m.id) }.buttonStyle(.baton(.soft, .small))
             }
             if m.status == "running", let ap = model.approvals[m.id] {
-                let text = "\(ap.userName) 님 승인 기다리는 중 · \(ToolText.label(ap.toolName))"
+                let text = ap.toolName == QuestionForm.toolName ? "\(ap.userName) 님 답 기다리는 중 · Claude 질문" : "\(ap.userName) 님 승인 기다리는 중 · \(ToolText.label(ap.toolName))"
                 Text(text).typo(.uiStrong).foregroundStyle(Theme.warnText).lineLimit(1).truncationMode(.tail).help(text)
             }
         }
@@ -237,7 +237,9 @@ struct ClaudePartView: View {
     var body: some View {
         switch part {
         case .text(_, let blocks): MarkdownView(blocks: blocks)
-        case .tool(let key, _, let name, let input): if !ToolText.isHidden(name) { ToolLineView(model: model, key: key, name: name, input: input) }
+        case .tool(let key, let useId, let name, let input):
+            if name == QuestionForm.toolName { QuestionCardView(model: model, useId: useId, input: input) }
+            else if !ToolText.isHidden(name) { ToolLineView(model: model, key: key, name: name, input: input) }
         case .thinking(let key, let text, let seconds): ThinkingLineView(model: model, key: key, text: text, seconds: seconds)
         case .agent(let key, let title, let running, let parts): AgentCardView(model: model, key: key, title: title, running: running, parts: parts)
         case .error(let text): Text(text).typo(.ui).foregroundStyle(Theme.dangerText)

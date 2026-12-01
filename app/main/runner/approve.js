@@ -14,7 +14,8 @@ export const ROOM_READ_TOOLS = ['mcp__rooms__room_repos', 'mcp__rooms__local_rep
 
 /**
  * 승인 다리: claude 의 MCP 서버가 로컬 HTTP 로 물어 오면 askUser 로 전달한다
- * @param {{askUser: (q: {toolName: string, input: unknown, toolUseId?: string}) => Promise<'allow'|'deny'>,
+ * askUser 는 'allow'|'deny' 또는 선택 창(AskUserQuestion) 답이면 {decision: 'allow', answers: {질문: 답}} 을 돌려준다
+ * @param {{askUser: (q: {toolName: string, input: unknown, toolUseId?: string}) => Promise<'allow'|'deny'|{decision: 'allow', answers: Record<string, string>}>,
  *   timeoutMs?: number, readRepos?: string[],
  *   onTool?: (name: string, input: object) => Promise<string>}} opts
  * @returns {Promise<{port: number, mcpConfigPath: string, close: () => Promise<void>}>}
@@ -29,9 +30,10 @@ export async function startApprovalBridge({ askUser, timeoutMs = 600000, readRep
         askUser(q),
         new Promise((resolve) => { timer = setTimeout(() => resolve('deny'), timeoutMs); }),
       ]);
-      return answer === 'allow' ? 'allow' : 'deny';
+      if (answer && typeof answer === 'object' && answer.decision === 'allow' && answer.answers) return { decision: 'allow', answers: answer.answers };
+      return { decision: answer === 'allow' ? 'allow' : 'deny' };
     } catch {
-      return 'deny';
+      return { decision: 'deny' };
     } finally {
       clearTimeout(timer);
     }
@@ -58,7 +60,7 @@ export async function startApprovalBridge({ askUser, timeoutMs = 600000, readRep
           return reply(200, { ok: false, error: e?.message ?? String(e) });
         }
       }
-      reply(200, { decision: await decide({ toolName: q.toolName, input: q.input, toolUseId: q.toolUseId }) });
+      reply(200, await decide({ toolName: q.toolName, input: q.input, toolUseId: q.toolUseId }));
     });
   });
   await new Promise((resolve, reject) => {

@@ -402,6 +402,20 @@ export async function startCapture(outDir) {
     await shoot(scene('10-update', 'room', at('repos'), { composer: '', pastedImage: false }));
     emit('update', { count: 0, subjects: [], serverMismatch: false });
 
+    // Claude 선택 창: 이 맥에서 도는 실행이 답을 기다리면 채팅 안 질문 카드로 고른다
+    const qInput = { questions: [{
+      question: '재시도 횟수는 어떻게 정할까요?', header: '재시도', multiSelect: false,
+      options: [
+        { label: '설정값으로 (Recommended)', description: '환경 변수 PAYMENT_RETRY 로 정하고 기본 2회' },
+        { label: '코드에 고정', description: '3회로 고정하고 바꿀 때 배포' },
+      ],
+    }] };
+    await event(runningId, tool('q1', 'AskUserQuestion', qInput));
+    await sleep(300);
+    emit('approval:ask', { id: 'capture-q', requestId: runningId, roomId, toolName: 'AskUserQuestion', toolUseId: 'q1', input: qInput });
+    await shoot(scene('13-question', 'room', at('repos', { q: true })));
+    emit('approval:close', { requestId: runningId });
+
     await lightDark('-dark');
     await reposScene('04-room-repos-dark', true);
     await shoot(scene('07-members-dark', 'room', at('members'), {}, true));

@@ -234,7 +234,10 @@ struct ChatRow: Identifiable, Equatable {
         if !parts.isEmpty || progress != nil {
             out.append(ChatRow(id: "\(item.id):h", kind: .claudeHead(model: model), gap: gap))
             let shown = parts.filter { if case .tool(_, _, let name, _) = $0 { !ToolText.isHidden(name) } else { true } }
-            let chunks = StepGroups.chunks(shown.map { p in if case .tool = p { true } else if case .thinking = p { true } else { false } })
+            // 선택 창(질문 카드)은 작업 묶음에 접어 넣지 않는다
+            let chunks = StepGroups.chunks(shown.map { p in
+                if case .tool(_, _, let name, _) = p { name != QuestionForm.toolName } else if case .thinking = p { true } else { false }
+            })
             for (i, c) in chunks.enumerated() {
                 switch c {
                 case .single(let k): out.append(ChatRow(id: "\(item.id):\(shown[k].id)", kind: .claudePart(shown[k]), gap: 8))

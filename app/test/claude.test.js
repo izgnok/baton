@@ -54,7 +54,7 @@ test('옵션은 각각 정확한 인자로 들어간다', async () => {
     '-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--replay-user-messages', '--forward-subagent-text', '--chrome', '--resume', 'abc',
     '--add-dir', '/r1', '--add-dir', '/r2', '--append-system-prompt', '목차',
     '--mcp-config', '/m.json', '--permission-prompt-tool', 'mcp__rooms__approve',
-    '--permission-mode', 'manual', '--disallowedTools', 'AskUserQuestion',
+    '--permission-mode', 'manual', // 승인 다리가 있으면 선택 창(AskUserQuestion)을 막지 않는다
   ]);
 });
 

@@ -42,6 +42,25 @@ test('deny, askUser throw, 시간 초과는 모두 deny', async () => {
   }
 });
 
+test('선택 창: 답이 오면 questions 원본에 answers 를 붙여 allow, 건너뛰면 deny', async () => {
+  const ask = { tool_name: 'AskUserQuestion', input: { questions: [{ question: '색?', header: '색', options: [{ label: '빨강' }, { label: '파랑' }], multiSelect: false }] }, tool_use_id: 'tu_q' };
+  const answered = await startApprovalBridge({ askUser: async () => ({ decision: 'allow', answers: { '색?': '파랑' } }) });
+  try {
+    assert.deepEqual(await callApprove(answered.mcpConfigPath, ask), { behavior: 'allow', updatedInput: { ...ask.input, answers: { '색?': '파랑' } } });
+  } finally { await answered.close(); }
+  const skipped = await startApprovalBridge({ askUser: async () => 'deny' });
+  try {
+    const r = await callApprove(skipped.mcpConfigPath, ask);
+    assert.equal(r.behavior, 'deny');
+    assert.match(r.message, /건너뛰었습니다/);
+  } finally { await skipped.close(); }
+  // 다른 도구는 answers 가 와도 받은 input 그대로
+  const other = await startApprovalBridge({ askUser: async () => ({ decision: 'allow', answers: { x: 'y' } }) });
+  try {
+    assert.deepEqual(await callApprove(other.mcpConfigPath, call), { behavior: 'allow', updatedInput: call.input });
+  } finally { await other.close(); }
+});
+
 test('비밀값 없는 POST 는 403, GET 과 다른 경로는 404', async () => {
   const bridge = await startApprovalBridge({ askUser: async () => 'allow' });
   try {

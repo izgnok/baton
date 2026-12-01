@@ -764,10 +764,12 @@ export function createService({ emit, relaunch }) {
       }
       return { base64: (await client.http.getShared(roomId, p)).toString('base64') };
     },
-    answerApproval: ({ id, decision }) => {
+    /** answers: 선택 창 답(질문 문구 → 답 글). 있으면 고른 답으로 허용 */
+    answerApproval: ({ id, decision, answers }) => {
       const p = pending.get(id);
       if (!p) return;
       pending.delete(id);
+      if (decision === 'allow' && answers && typeof answers === 'object') return p.resolve({ decision: 'allow', answers });
       p.resolve(decision === 'allow' ? 'allow' : 'deny');
     },
   };

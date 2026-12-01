@@ -8,6 +8,9 @@ struct ApprovalRequest: Identifiable, Equatable {
     let roomId: Int?
     let toolName: String
     let input: JSON
+    let toolUseId: String?
+    /// 선택 창(AskUserQuestion): 승인 시트가 아니라 채팅 안 질문 카드로 묻는다
+    var isQuestion: Bool { toolName == QuestionForm.toolName }
 
     init?(_ p: JSON) {
         guard let id = p["id"]?.string else { return nil }
@@ -16,6 +19,7 @@ struct ApprovalRequest: Identifiable, Equatable {
         roomId = p["roomId"]?.int
         toolName = p["toolName"]?.string ?? ""
         input = p["input"] ?? .null
+        toolUseId = p["toolUseId"]?.string
     }
 }
 
