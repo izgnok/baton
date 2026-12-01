@@ -60,16 +60,15 @@ struct Sidebar: View {
         VStack(spacing: 0) {
             Color.clear.frame(height: 40) // 신호등 버튼 자리
             HStack(spacing: 6) {
-                Button("새 방 만들기") { sheet = .create }.buttonStyle(.baton(.primary, .small))
                 Button("초대 코드로 참가") { sheet = .join }.buttonStyle(.baton(.secondary, .small))
                 Spacer(minLength: 0)
-                Button { sheet = .newCategory } label: {
+                Button { sheet = .create } label: {
                     Image(systemName: "plus").font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.sub)
                         .frame(width: 24, height: 24).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .help("카테고리 추가")
-                .accessibilityLabel("카테고리 추가")
+                .help("새 방 만들기")
+                .accessibilityLabel("새 방 만들기")
             }
             .padding(.horizontal, 12)
             .padding(.bottom, 8)
@@ -170,6 +169,19 @@ struct Sidebar: View {
                         Button("삭제") { sheet = .deleteCategory(c) }
                     }
                     .draggable(startDrag("cat:\(c.id)")) { dragChip(c.name, folder: true) }
+            } else if case .unsorted = section.kind {
+                // 카테고리는 이 칸에서 갈라져 나오므로 추가 버튼을 분류 안 됨 제목 오른쪽에 둔다
+                HStack(spacing: 0) {
+                    header
+                    Button { sheet = .newCategory } label: {
+                        Image(systemName: "folder.badge.plus").font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.sub)
+                            .frame(width: 24, height: 24).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help("카테고리 추가")
+                    .accessibilityLabel("카테고리 추가")
+                    .padding(.trailing, 8)
+                }
             } else {
                 header
             }

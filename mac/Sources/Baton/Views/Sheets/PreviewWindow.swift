@@ -141,6 +141,11 @@ final class PreviewState {
 
 // MARK: 창 관리
 
+/// ESC 로 닫히는 미리보기 창(저장 안 한 변경이 있으면 windowShouldClose 가 창 안에서 확인을 받는다)
+private final class EscClosableWindow: NSWindow {
+    override func cancelOperation(_ sender: Any?) { performClose(sender) }
+}
+
 /// 공유 파일 미리보기 창들. 같은 방의 같은 파일은 그 창을 앞으로, 다른 파일이면 새 창
 @MainActor
 final class PreviewWindows {
@@ -181,7 +186,7 @@ final class PreviewWindows {
         let state = PreviewState(room: room, path: path)
         let hosting = NSHostingController(rootView: PreviewView(state: state).environment(room.app))
         hosting.sizingOptions = [] // 창 크기는 아래 값으로만 정한다
-        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 680),
+        let w = EscClosableWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 680),
                          styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered, defer: false)
         w.contentViewController = hosting
         w.title = PreviewText.name(path)
