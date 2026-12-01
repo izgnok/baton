@@ -13,7 +13,7 @@ struct RoomView: View {
     init(app: AppModel, id: Int, tab: String, preview: String? = nil) {
         self.app = app
         initialPreview = preview
-        _model = State(initialValue: RoomModel(roomId: id, app: app, tab: tab))
+        _model = State(initialValue: app.roomModel(id, tab: tab))
     }
 
     var body: some View {
@@ -61,10 +61,23 @@ struct RoomView: View {
     // MARK: 머리줄
 
     private var header: some View {
+        // 좁을 때(최소 창 960)는 사용량 막대를 빼 방 이름 자리를 지킨다. 홈에서는 늘 보인다
+        ViewThatFits(in: .horizontal) {
+            headerRow(showUsage: true)
+            headerRow(showUsage: false)
+        }
+        .padding(.leading, app.sidebarOpen ? 16 : 76) // 사이드바를 닫으면 왼쪽 위 신호등 버튼 자리를 비운다
+        .padding(.trailing, 16)
+        .frame(height: 52)
+    }
+
+    private func headerRow(showUsage: Bool) -> some View {
         HStack(spacing: 12) {
             SidebarToggle(app: app)
+            // 방 이름은 최소 120 을 보장(고르는 쪽이 이 폭을 기준으로 맞는 줄을 정한다)
             Text(model.roomName).typo(.roomTitle).foregroundStyle(Theme.text)
                 .lineLimit(1).truncationMode(.tail).help(model.roomName)
+                .frame(minWidth: 120, idealWidth: 120, maxWidth: .infinity, alignment: .leading)
             Spacer(minLength: 8)
             if let c = model.context {
                 let window = Format.contextWindow(c.model)
@@ -83,12 +96,9 @@ struct RoomView: View {
                 .frame(width: 150, alignment: .leading)
                 .help("Claude가 이 방에서 답하면 그때부터 컨텍스트 크기가 보여요")
             }
-            UsageBars(usage: app.usage, compact: true, onRefresh: { await app.refreshUsage() })
+            if showUsage { UsageBars(usage: app.usage, compact: true, onRefresh: { await app.refreshUsage() }) }
             moreMenu
         }
-        .padding(.leading, app.sidebarOpen ? 16 : 76) // 사이드바를 닫으면 왼쪽 위 신호등 버튼 자리를 비운다
-        .padding(.trailing, 16)
-        .frame(height: 52)
     }
 
     private var moreMenu: some View {
@@ -104,6 +114,7 @@ struct RoomView: View {
         .menuIndicator(.hidden)
         .frame(width: 24, height: 24)
         .help("더 보기")
+        .accessibilityLabel("더 보기")
     }
 
     // MARK: 오른쪽 패널
@@ -120,6 +131,7 @@ struct RoomView: View {
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .accessibilityAddTraits(on ? .isSelected : [])
                 }
             }
             .frame(maxWidth: .infinity)

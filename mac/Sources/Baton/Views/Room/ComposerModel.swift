@@ -42,7 +42,9 @@ final class ComposerModel {
 
     static let efforts = ["low", "medium", "high", "xhigh", "max"]
 
-    @ObservationIgnored private unowned let room: RoomModel
+    /// 방이 사라져도(나가기·삭제·기억에서 밀림) 안전하게 — 보내기 Task 는 시작할 때 강하게 잡는다
+    @ObservationIgnored private weak var room: RoomModel?
+    @ObservationIgnored private let roomId: Int
     @ObservationIgnored private unowned let app: AppModel
 
     private(set) var text = ""
@@ -57,7 +59,9 @@ final class ComposerModel {
     private(set) var mode: Mode
     private(set) var items: [Complete.Suggestion] = []
     var selected = 0
-    private(set) var note: String?
+    /// 로그인 안내는 글이 아니라 상태로 둔다 → 로그인이 되면 저절로 사라진다
+    @ObservationIgnored private var needLogin = false
+    var note: String? { needLogin && app.claude?.loggedIn != true ? "Claude 로그인이 필요해요. 홈에서 로그인해 주세요" : nil }
     private(set) var sending = false
     /// 첨부 파일을 공유 폴더에 올리는 동안(큰 파일은 오래 걸린다)
     private(set) var uploading = false
@@ -70,11 +74,17 @@ final class ComposerModel {
     @ObservationIgnored private var skillsTask: Task<[Complete.Skill], Never>?
     @ObservationIgnored private var sharedPaths: [String]?
     @ObservationIgnored private var repoTask: Task<Void, Never>?
+    /// 보내기를 취소하면 올라간다. 돌아온 Task 는 자기 번호가 아니면 아무것도 하지 않는다
+    @ObservationIgnored private var sendGen = 0
+    /// 입력칸이 한글 조합 중이면 확정하고 입력기 상태를 비운다(입력칸이 채운다)
+    @ObservationIgnored var finishComposition: (() -> Void)?
 
     init(room: RoomModel, app: AppModel) {
         self.room = room
+        self.roomId = room.roomId
         self.app = app
-        mode = UserDefaults.standard.string(forKey: "rooms.mode.\(room.roomId)") == "human" ? .human : .claude
+        // 캡처는 실제 앱 설정을 읽지도 쓰지도 않는다
+        mode = !AppModel.capturing && UserDefaults.standard.string(forKey: "rooms.mode.\(room.roomId)") == "human" ? .human : .claude
     }
 
     var isOpen: Bool { !items.isEmpty }
@@ -108,7 +118,7 @@ final class ComposerModel {
     func pickFiles() { addFiles(MacActions.pickFiles()) }
 
     /// 아직 안 올린 첨부를 공유 폴더에 올리고 경로를 적어 둔다. 실패하면 false(코어가 토스트로 알린다)
-    private func upload(_ list: [Attachment]) async -> Bool {
+    private func upload(_ list: [Attachment], room: RoomModel) async -> Bool {
         let pending = list.filter { $0.uploaded == nil }
         guard !pending.isEmpty else { return true }
         let files: [JSON] = pending.map {
@@ -118,7 +128,6 @@ final class ComposerModel {
             }
         }
         uploading = true
-        defer { uploading = false }
         guard let r = try? await room.req("attachFiles", ["files": .array(files)], timeout: .seconds(3600)),
               let paths = r["paths"]?.array?.compactMap(\.string), paths.count == pending.count else { return false }
         for (a, path) in zip(pending, paths) {
@@ -131,7 +140,7 @@ final class ComposerModel {
 
     func setMode(_ next: Mode) {
         mode = next
-        UserDefaults.standard.set(next.rawValue, forKey: "rooms.mode.\(room.roomId)")
+        if !AppModel.capturing { UserDefaults.standard.set(next.rawValue, forKey: "rooms.mode.\(roomId)") }
         focusSerial += 1
     }
 
@@ -140,7 +149,7 @@ final class ComposerModel {
     /// 입력칸에서 글·캐럿이 바뀌었다(UTF-16 위치)
     func edited(text newText: String, caret newCaret: Int) {
         if newText == text && newCaret == caret { return }
-        if newText != text { note = nil }
+        if newText != text { needLogin = false }
         text = newText
         caret = newCaret
         update()
@@ -151,7 +160,7 @@ final class ComposerModel {
         text = value
         caret = value.utf16.count
         pushSerial += 1
-        note = nil
+        needLogin = false
         update()
     }
 
@@ -189,7 +198,7 @@ final class ComposerModel {
             }
         case .mention:
             // 멤버·공유 파일은 바로, 레포 파일은 입력을 멈춘 뒤 찾는다
-            let members = Complete.memberSuggestions(names: room.memberNames, query: t.query)
+            let members = Complete.memberSuggestions(names: room?.memberNames ?? [], query: t.query)
             Task {
                 let shared = Complete.sharedSuggestions(paths: await loadShared(), query: t.query)
                 guard mine == seq else { return }
@@ -214,7 +223,7 @@ final class ComposerModel {
     private func loadSkills() async -> [Complete.Skill] {
         if skillsTask == nil {
             skillsTask = Task {
-                let j = try? await app.call("listSkills", .object(["roomId": .number(Double(room.roomId))]), toast: false)
+                let j = try? await app.call("listSkills", .object(["roomId": .number(Double(roomId))]), toast: false)
                 return (j?.array ?? []).map {
                     Complete.Skill(name: $0["name"]?.string ?? "", description: $0["description"]?.string ?? "", source: $0["source"]?.string ?? "")
                 }
@@ -227,14 +236,14 @@ final class ComposerModel {
 
     private func loadShared() async -> [String] {
         if let sharedPaths { return sharedPaths }
-        guard let j = try? await app.call("listShared", .object(["roomId": .number(Double(room.roomId))]), toast: false) else { return [] }
+        guard let j = try? await app.call("listShared", .object(["roomId": .number(Double(roomId))]), toast: false) else { return [] }
         let paths = (j.array ?? []).compactMap { $0["path"]?.string }
         sharedPaths = paths
         return paths
     }
 
     private func searchRepoFiles(_ query: String) async -> [Complete.Suggestion] {
-        let args = JSON.object(["roomId": .number(Double(room.roomId)), "query": .string(query)])
+        let args = JSON.object(["roomId": .number(Double(roomId)), "query": .string(query)])
         guard let j = try? await app.call("listRepoFiles", args, toast: false) else { return [] }
         return (j.array ?? []).map {
             Complete.repoSuggestion(name: $0["name"]?.string ?? "", path: $0["path"]?.string ?? "", mention: $0["mention"]?.string ?? "")
@@ -247,6 +256,7 @@ final class ComposerModel {
     }
 
     func choose(_ i: Int) {
+        finishComposition?() // 조합 중인 글자가 고른 뒤 다시 들어가지 않게
         guard let t = trigger, items.indices.contains(i) else { return }
         let e = Complete.applyChoice(text, caret: caret, trigger: t, insert: items[i].insert)
         text = e.value
@@ -259,32 +269,51 @@ final class ComposerModel {
     // MARK: 보내기
 
     func send() {
-        let typed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !sending, !(typed.isEmpty && attachments.isEmpty) else { return }
+        finishComposition?() // ⌘Enter·[보내기] 클릭 때 조합 중인 글자를 먼저 확정한다
+        let raw = text
+        let typed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !sending, !(typed.isEmpty && attachments.isEmpty), let room else { return }
         // [Claude] 상태의 일반 글은 @claude 를 붙여 보낸다. / 로 시작하는 글은 어느 상태든 Claude 에게 간다
         let toClaude = mode == .claude
         if Complete.startsWithClaude(Complete.outgoing(typed, toClaude: toClaude)) && app.claude?.loggedIn != true {
-            note = "Claude 로그인이 필요해요. 방 목록에서 로그인해 주세요"
+            needLogin = true
             return
         }
         sending = true
+        sendGen += 1
+        let gen = sendGen
         let sendingList = attachments
         Task {
             // 첨부를 먼저 올린다. 올리기 실패면 보내지 않는다
-            if await upload(sendingList) {
+            if await upload(sendingList, room: room), gen == sendGen {
                 let paths = sendingList.compactMap { a in attachments.first { $0.id == a.id }?.uploaded }
                 let out = Complete.outgoing(Complete.withAttachments(typed, paths: paths), toClaude: toClaude)
-                if let sent = try? await app.call("sendMessage", .object(["roomId": .number(Double(room.roomId)), "text": .string(out)])) {
+                if let sent = try? await app.call("sendMessage", .object(["roomId": .number(Double(roomId)), "text": .string(out)])), gen == sendGen {
                     room.didSend(sent)
-                    text = ""
-                    caret = 0
+                    clearSent(raw)
                     attachments.removeAll { a in sendingList.contains { $0.id == a.id } }
-                    pushSerial += 1
                     close()
                 }
             }
+            guard gen == sendGen else { return } // 취소됨 — 이미 정리했다
             sending = false
+            uploading = false
             focusSerial += 1
         }
+    }
+
+    /// 보내는 동안 이어서 친 글은 지우지 않는다: 같으면 비우고, 앞부분이 그대로면 보낸 만큼만 떼고, 아니면 그대로 둔다
+    private func clearSent(_ sent: String) {
+        guard let rest = SendRemainder.after(sent: sent, current: text) else { return }
+        setText(rest)
+    }
+
+    /// 큰 첨부를 올리는 중 [취소]. 코어는 올리기를 멈추지 못해 기다리기만 그만둔다(이미 올라간 파일은 공유 파일에 남을 수 있다)
+    func cancelSend() {
+        guard sending else { return }
+        sendGen += 1
+        sending = false
+        uploading = false
+        app.toast("보내기를 취소했어요")
     }
 }

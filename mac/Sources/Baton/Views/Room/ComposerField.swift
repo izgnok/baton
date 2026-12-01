@@ -108,6 +108,7 @@ struct ComposerField: NSViewRepresentable {
         tv.onPasteFiles = { [weak c = context.coordinator] urls in c?.model.addFiles(urls) }
         tv.onPasteImage = { [weak c = context.coordinator] png in c?.model.addImage(png) }
         context.coordinator.textView = tv
+        model.finishComposition = { [weak c = context.coordinator] in c?.finishComposition() }
         // 창 폭이 바뀌어 줄바꿈이 달라지면 높이를 다시 잰다
         tv.postsFrameChangedNotifications = true
         NotificationCenter.default.addObserver(context.coordinator, selector: #selector(Coordinator.frameChanged(_:)),
@@ -132,6 +133,7 @@ struct ComposerField: NSViewRepresentable {
         if c.pushed != model.pushSerial { // 모델이 글을 바꿨다
             c.pushed = model.pushSerial
             c.pushing = true
+            c.finishComposition(report: false) // 조합 중이던 글자가 갈아 끼운 글 뒤에 다시 들어오지 않게
             let full = NSRange(location: 0, length: (tv.string as NSString).length)
             tv.textStorage?.replaceCharacters(in: full, with: NSAttributedString(string: model.text, attributes: Self.attributes))
             tv.setSelectedRange(NSRange(location: min(model.caret, (tv.string as NSString).length), length: 0))
@@ -185,6 +187,14 @@ struct ComposerField: NSViewRepresentable {
             let h = ComposerField.fitHeight(tv)
             if model.fieldHeight != h { model.fieldHeight = h }
             DispatchQueue.main.async { tv.scrollRangeToVisible(tv.selectedRange()) }
+        }
+
+        /// 한글 조합 중이면 지금 글자를 글로 확정하고 입력기 상태를 비운다
+        func finishComposition(report doReport: Bool = true) {
+            guard let tv = textView, tv.hasMarkedText() else { return }
+            tv.unmarkText()
+            tv.inputContext?.discardMarkedText()
+            if doReport { report() }
         }
 
         func textViewDidChangeSelection(_ n: Notification) { report() }

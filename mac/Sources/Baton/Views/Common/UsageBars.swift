@@ -64,6 +64,7 @@ struct UsageBars: View {
             .buttonStyle(.plain)
             .disabled(refreshing)
             .help("사용량을 지금 다시 읽어요")
+            .accessibilityLabel("사용량 새로고침")
         }
     }
 

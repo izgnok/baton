@@ -263,6 +263,36 @@ struct ClaudePartView: View {
     }
 }
 
+/// 접기 화살표: 펼침 ⌄(chevron.down), 접힘 ›(chevron.right) — 묶음·할 일·서브에이전트·도구·생각 줄이 같은 규칙
+struct DisclosureChevron: View {
+    let open: Bool
+
+    var body: some View {
+        Image(systemName: open ? "chevron.down" : "chevron.right").font(.system(size: 9, weight: .semibold))
+    }
+}
+
+/// 묶음·서브에이전트 안 조각 목록. 실행 중에는 마지막 3개만 그리고 앞쪽은 "이전 n개 보기"로 접는다(뷰 수백 개가 한 줄에 몰리지 않게)
+struct PartListView: View {
+    let model: RoomModel
+    let parts: [ClaudePart]
+    let live: Bool
+    @Local private var showAll = false
+
+    private static let liveTail = 3
+
+    var body: some View {
+        let visible = parts.filter { if case .tool(_, _, let name, _) = $0 { !ToolText.isHidden(name) } else { true } }
+        let cut = live && !showAll && visible.count > Self.liveTail ? visible.count - Self.liveTail : 0
+        VStack(alignment: .leading, spacing: 8) {
+            if cut > 0 {
+                Button("이전 \(cut)개 보기") { showAll = true }.buttonStyle(.text)
+            }
+            ForEach(Array(visible.dropFirst(cut)), id: \.id) { part in ClaudePartView(model: model, part: part) }
+        }
+    }
+}
+
 /// 접히는 작업 묶음: 진행 중이면 점 + 지금 단계 + 작업 수(펼침), 끝났으면 "작업 n개"(접힘)
 struct StepGroupView: View {
     let model: RoomModel
@@ -279,16 +309,15 @@ struct StepGroupView: View {
                     if live { WorkingDots() }
                     Text(live ? "\(Self.current(parts)) · \(parts.count)개" : StepGroups.doneTitle(parts.count))
                         .lineLimit(1).truncationMode(.tail)
-                    Image(systemName: isOpen ? "chevron.up" : "chevron.down").font(.system(size: 9, weight: .semibold))
+                    DisclosureChevron(open: isOpen)
                 }
                 .typo(.caption).foregroundStyle(Theme.sub)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .accessibilityValue(isOpen ? "펼침" : "접힘")
             if isOpen {
-                VStack(alignment: .leading, spacing: 8) {
-                    ForEach(parts, id: \.id) { part in ClaudePartView(model: model, part: part) }
-                }
+                PartListView(model: model, parts: parts, live: live)
                 .padding(.leading, 12)
                 .overlay(alignment: .leading) { Rectangle().fill(Theme.line).frame(width: 2) }
             }
@@ -315,13 +344,14 @@ struct PlanCardView: View {
             Button { open = !isOpen } label: {
                 HStack(spacing: 4) {
                     Text(isOpen ? PlanList.progress(items) : PlanList.collapsedTitle(items))
-                    Image(systemName: isOpen ? "chevron.down" : "chevron.right").font(.system(size: 9, weight: .semibold))
+                    DisclosureChevron(open: isOpen)
                     if isOpen { Spacer(minLength: 0) }
                 }
                 .typo(.caption).foregroundStyle(Theme.sub)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .accessibilityValue(isOpen ? "펼침" : "접힘")
             if isOpen {
                 ForEach(Array(items.enumerated()), id: \.offset) { _, item in
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
@@ -402,13 +432,14 @@ struct ThinkingLineView: View {
                     if open { model.openTools.remove(key) } else { model.openTools.insert(key) }
                 } label: {
                     HStack(spacing: 6) {
-                        Text(open ? "▾" : "▸").frame(width: 10)
+                        DisclosureChevron(open: open).frame(width: 10)
                         Text(title)
                         Spacer(minLength: 0)
                     }
                     .padding(.horizontal, 12).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityValue(open ? "펼침" : "접힘")
                 if open {
                     Text(text).lineSpacing(3).textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -436,7 +467,7 @@ struct AgentCardView: View {
                 if model.toggledAgents.contains(key) { model.toggledAgents.remove(key) } else { model.toggledAgents.insert(key) }
             } label: {
                 HStack(spacing: 6) {
-                    Text(open ? "▾" : "▸").frame(width: 10)
+                    DisclosureChevron(open: open).frame(width: 10)
                     Text(head).lineLimit(1).truncationMode(.tail)
                     Spacer(minLength: 8)
                     Text(running ? "작업 중" : "끝남").typo(.caption).foregroundStyle(running ? Theme.accentText : Theme.sub).fixedSize()
@@ -446,12 +477,11 @@ struct AgentCardView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .accessibilityValue(open ? "펼침" : "접힘")
             .boxed()
             .help(head)
             if open && !parts.isEmpty {
-                VStack(alignment: .leading, spacing: 8) {
-                    ForEach(parts, id: \.id) { part in ClaudePartView(model: model, part: part) }
-                }
+                PartListView(model: model, parts: parts, live: running)
                 .padding(.leading, 12)
                 .overlay(alignment: .leading) { Rectangle().fill(Theme.line).frame(width: 2) }
                 .padding(.leading, 12)
@@ -475,7 +505,7 @@ struct ToolLineView: View {
                 if open { model.openTools.remove(key) } else { model.openTools.insert(key) }
             } label: {
                 HStack(spacing: 6) {
-                    Text(open ? "▾" : "▸").frame(width: 10)
+                    DisclosureChevron(open: open).frame(width: 10)
                     Text(s.detail.isEmpty ? s.label : "\(s.label) ·").fixedSize()
                     if !s.detail.isEmpty {
                         Text(s.detail).lineLimit(1).truncationMode(name == "Bash" ? .tail : .middle)
@@ -487,6 +517,7 @@ struct ToolLineView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .accessibilityValue(open ? "펼침" : "접힘")
             .help(s.detail.isEmpty ? s.label : "\(s.label) · \(s.detail)")
             // 누르면 펼치는 버튼이라 끌어서 고를 수 없다 → 오른쪽 클릭으로 경로·명령을 복사한다
             .contextMenu {

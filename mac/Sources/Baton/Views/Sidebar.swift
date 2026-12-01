@@ -11,6 +11,8 @@ struct SidebarToggle: View {
         }
         .buttonStyle(.plain)
         .help("사이드바 보기·숨기기 ⌘\\")
+        .accessibilityLabel("사이드바 보기·숨기기")
+        .accessibilityValue(app.sidebarOpen ? "열림" : "닫힘")
     }
 }
 
@@ -22,6 +24,8 @@ struct Sidebar: View {
     @Local private var owners: [Int: Int] = [:]
     @Local private var categories: [SidebarCategory] = []
     @Local private var loaded = false
+    /// 마지막 방 목록 읽기가 실패했다(빈 목록과 구분)
+    @Local private var loadFailed = false
     @Local private var sheet: SidebarSheet?
     /// 끌어 온 것을 놓을 수 있는 곳 중 지금 위에 있는 곳(가로선·강조용)
     @Local private var dropTarget: String?
@@ -76,6 +80,7 @@ struct Sidebar: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 2) {
                     homeRow
+                    if loadFailed { loadFailedRow }
                     ForEach(sections, id: \.key) { section in sectionView(section) }
                 }
                 .padding(.horizontal, 8)
@@ -101,6 +106,15 @@ struct Sidebar: View {
                 Text("아직 참여 중인 방이 없어요").typo(.ui).foregroundStyle(Theme.sub).padding(.horizontal, 12).padding(.vertical, 6)
             }
         }
+    }
+
+    private var loadFailedRow: some View {
+        HStack(spacing: 8) {
+            Text("방 목록을 불러오지 못했어요").typo(.caption).foregroundStyle(Theme.dangerText)
+            Button("다시 시도") { Task { await load() } }.buttonStyle(.text)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 12).padding(.top, 8)
     }
 
     /// 방을 고르지 않은 화면(홈)으로 가는 줄
@@ -160,6 +174,7 @@ struct Sidebar: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityValue(collapsed(section) ? "접힘" : "펼침")
         .help(title)
         return Group {
             if case .category(let c) = section.kind {
@@ -253,7 +268,12 @@ struct Sidebar: View {
     private func roomMenu(_ r: SidebarRoom, in section: SidebarSection) -> some View {
         if r.pinned {
             // 카테고리 값은 그대로 두어 원래 카테고리로 돌아간다
-            Button("고정 해제") { Task { await place(r, pinned: false, categoryId: r.categoryId, position: r.position) } }
+            Button("고정 해제") {
+                // 고정 목록의 순서값을 그대로 쓰지 않고 돌아갈 칸의 맨 끝으로(분류 안 됨은 최근 대화 순이라 자리 없음)
+                let last = rooms.filter { !$0.pinned && $0.categoryId == r.categoryId && $0.id != r.id }.map(\.position).max()
+                let position = r.categoryId == nil ? 0 : SidebarLayout.position(between: last, and: nil)
+                Task { await place(r, pinned: false, categoryId: r.categoryId, position: position) }
+            }
         } else {
             Button("고정") {
                 let last = rooms.filter(\.pinned).map(\.position).max()
@@ -378,6 +398,7 @@ struct Sidebar: View {
             _ = try await app.call("leaveRoom", .object(["roomId": .number(Double(r.id))]))
         } catch { return }
         app.toast("방에서 나왔어요")
+        app.forgetRoom(r.id)
         if currentRoomId == r.id { app.screen = .rooms }
         app.roomsVersion += 1
     }
@@ -427,6 +448,7 @@ struct Sidebar: View {
     // MARK: 읽기
 
     private func load() async {
+        loadFailed = false
         if let j = try? await app.call("listRooms") {
             let list = j["rooms"]?.array ?? []
             rooms = list.compactMap { r in
@@ -440,8 +462,10 @@ struct Sidebar: View {
                 return SidebarCategory(id: id, name: c["name"]?.string ?? "", position: c["position"]?.number ?? 0, collapsed: c["collapsed"]?.bool ?? false)
             }
             for r in rooms { app.roomNames[r.id] = r.name }
+            loaded = true
+        } else {
+            loadFailed = true
         }
-        loaded = true
         app.roomsLoaded = true
     }
 }

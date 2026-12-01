@@ -7,7 +7,7 @@ struct MembersPanel: View {
     @Local private var sheet: MemberSheet?
 
     private enum MemberSheet: Identifiable {
-        case rename, delete, leave
+        case rename, delete, leave, regenerate
         var id: Self { self }
     }
 
@@ -44,6 +44,11 @@ struct MembersPanel: View {
             case .delete:
                 ConfirmSheet(title: "방을 삭제할까요?", message: "대화와 공유 파일이 모두 사라지고 되돌릴 수 없어요",
                              confirmLabel: "삭제", danger: true) { Task { await deleteRoom() } }
+            case .regenerate:
+                ConfirmSheet(title: "초대 코드를 바꿀까요?", message: "지금 코드는 더 이상 쓸 수 없어요. 이미 참여한 사람은 그대로예요",
+                             confirmLabel: "바꾸기") {
+                    Task { if (try? await model.req("regenerateInvite")) != nil { model.app.toast("초대 코드를 새로 만들었어요") } }
+                }
             case .leave:
                 ConfirmSheet(title: "방에서 나갈까요?",
                              message: model.isOwner ? "방장이 나가면 먼저 들어온 참여자가 방장이 돼요" : "나간 뒤에도 초대 코드로 다시 들어올 수 있어요",
@@ -174,9 +179,7 @@ struct MembersPanel: View {
             }
             .toggleStyle(.switch)
             HStack(spacing: 8) {
-                Button("초대 코드 바꾸기") {
-                    Task { if (try? await model.req("regenerateInvite")) != nil { model.app.toast("초대 코드를 새로 만들었어요") } }
-                }
+                Button("초대 코드 바꾸기") { sheet = .regenerate }
                 .buttonStyle(.baton(.onCard, .small))
                 Button("방 이름 바꾸기") { sheet = .rename }
                     .buttonStyle(.baton(.onCard, .small))
@@ -195,6 +198,7 @@ struct MembersPanel: View {
         do {
             _ = try await model.req("deleteRoom")
             model.app.toast("방을 삭제했어요")
+            model.app.forgetRoom(model.roomId)
             model.app.screen = .rooms
         } catch { model.leaving = false }
     }
@@ -205,6 +209,7 @@ struct MembersPanel: View {
         do {
             _ = try await model.req("leaveRoom")
             model.app.toast("방에서 나왔어요")
+            model.app.forgetRoom(model.roomId)
             model.app.screen = .rooms
         } catch { model.leaving = false }
     }

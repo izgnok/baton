@@ -3,6 +3,8 @@ import SwiftUI
 /// 공유 파일 탭: 오른쪽 위 [Finder에서 열기] 텍스트 버튼 + 폴더별 파일 목록(머리줄 칸 없이 한 칸)
 struct SharedPanel: View {
     let model: RoomModel
+    /// 불러오기가 끝났는데 목록이 없다 = 못 읽음
+    @Local private var failed = false
 
     var body: some View {
         ScrollView {
@@ -18,7 +20,7 @@ struct SharedPanel: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(12)
         }
-        .task { await model.loadShared() }
+        .task { await load() }
     }
 
     @ViewBuilder private var list: some View {
@@ -39,9 +41,21 @@ struct SharedPanel: View {
                     }
                 }
             }
+        } else if failed {
+            HStack(spacing: 8) {
+                Text("파일 목록을 불러오지 못했어요").typo(.ui).foregroundStyle(Theme.dangerText)
+                Button("다시 시도") { Task { await load() } }.buttonStyle(TextButtonStyle(color: Theme.accentText))
+            }
+            .padding(.top, 8)
         } else {
             Text("불러오는 중…").typo(.ui).foregroundStyle(Theme.sub).padding(.top, 8)
         }
+    }
+
+    private func load() async {
+        failed = false
+        await model.loadShared()
+        failed = model.shared == nil
     }
 
     private func row(_ f: PanelText.SharedFile) -> some View {

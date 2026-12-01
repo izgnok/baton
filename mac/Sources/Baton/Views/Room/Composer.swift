@@ -24,6 +24,7 @@ struct Composer: View {
                     HStack(spacing: 6) {
                         ProgressView().controlSize(.small)
                         Text("올리는 중…").typo(.ui).foregroundStyle(Theme.sub)
+                        Button("취소") { cm.cancelSend() }.buttonStyle(.text)
                     }
                     .frame(height: 36)
                 } else {
@@ -147,10 +148,21 @@ struct Composer: View {
     // MARK: 줄 1: 대상 · 모델 · 노력 · 권한
 
     private var toolbar: some View {
+        // 좁은 창(최소 960)에서는 "노력"·"권한" 앞말을 빼 한 줄에 들어오게 한다
+        ViewThatFits(in: .horizontal) {
+            toolbarRow(compact: false)
+            toolbarRow(compact: true)
+        }
+        .frame(height: 24)
+    }
+
+    private func toolbarRow(compact: Bool) -> some View {
         let dM = model.defaultModel
         let dE = model.defaultEffort
         let mine = model.myModel
         let help = ComposerText.roomSettingHelp(model: dM, effort: dE)
+        let effortTitle = ComposerText.effortTitle(mine: mine.effort, roomDefault: dE)
+        let permissionTitle = ComposerText.permissionTitle(model.myPermission)
         return HStack(spacing: 8) {
             ModeSwitch(mode: cm.mode, onPick: cm.setMode)
             PickMenu(
@@ -160,23 +172,24 @@ struct Composer: View {
                 mine: !mine.model.isEmpty, help: help,
                 onPick: { model.saveMyModel(model: $0, effort: mine.effort) })
             PickMenu(
-                title: ComposerText.effortTitle(mine: mine.effort, roomDefault: dE),
+                title: compact ? Self.dropPrefix(effortTitle, "노력 ") : effortTitle,
                 options: ComposerText.options(effortOptions(mine.effort), roomDefault: dE, label: Format.effortLabel),
                 current: mine.effort == dE ? "" : mine.effort,
-                mine: !mine.effort.isEmpty, help: help,
+                mine: !mine.effort.isEmpty, help: help.isEmpty ? "노력" : "노력 · " + help,
                 onPick: { model.saveMyModel(model: mine.model, effort: $0) })
             PickMenu(
-                title: ComposerText.permissionTitle(model.myPermission),
+                title: compact ? Self.dropPrefix(permissionTitle, "권한 ") : permissionTitle,
                 options: ComposerText.permissionModes.map { ($0.value, ComposerText.permissionItem($0)) },
                 current: model.myPermission,
-                help: "이 방, 내 요청에만 적용돼요",
+                help: "권한 · 이 방, 내 요청에만 적용돼요",
                 onPick: { mode in
                     if mode == ComposerText.bypassPermission, model.myPermission != mode { confirmBypass = true } else { model.savePermission(mode) }
                 })
             Spacer(minLength: 0)
         }
-        .frame(height: 24)
     }
+
+    private static func dropPrefix(_ s: String, _ p: String) -> String { s.hasPrefix(p) ? String(s.dropFirst(p.count)) : s }
 
     /// 저장된 값이 목록에 없어도 보이게
     private func modelOptions(_ current: String) -> [String] {
@@ -224,6 +237,8 @@ private struct ModeSwitch: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel(label)
+                .accessibilityAddTraits(on ? .isSelected : [])
             }
         }
         .padding(2)

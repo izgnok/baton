@@ -8,8 +8,10 @@ struct VisualCard: View {
     let path: String
     let kind: VisualKind
 
-    private enum Phase { case loading, tooBig, image(NSImage), html(String) }
+    private enum Phase { case loading, failed, tooBig, image(NSImage), html(String) }
     @Local private var phase = Phase.loading
+    /// 마지막으로 그린 파일 내용의 표시(크기·해시). 같은 내용이면 다시 그리지 않는다
+    @Local private var shownKey: String?
     @Local private var height: CGFloat = 200
 
     var body: some View {
@@ -32,6 +34,12 @@ struct VisualCard: View {
         switch phase {
         case .loading:
             Text("불러오는 중").typo(.ui).foregroundStyle(Theme.sub).padding(12)
+        case .failed:
+            HStack(spacing: 8) {
+                Text("파일을 불러오지 못했어요").typo(.ui).foregroundStyle(Theme.dangerText)
+                Button("다시 시도") { phase = .loading; Task { await load() } }.buttonStyle(.text)
+            }
+            .padding(12)
         case .tooBig:
             Text("너무 커서 미리보기를 못 해요").typo(.ui).foregroundStyle(Theme.sub).padding(12)
         case .image(let img):
@@ -44,11 +52,21 @@ struct VisualCard: View {
         }
     }
 
-    /// 실패·없음은 지금 상태 그대로 두고 다음 sharedVersion 때 다시 읽는다
+    /// 실패·없음이면 이미 그린 것은 그대로 두고(아직 못 그렸으면 실패 문구) 다음 sharedVersion 때 다시 읽는다.
+    /// ponytail: 같은 파일이어도 내용은 다시 받는다(받기 전에 알려면 코어 readShared 나 RoomModel.shared 가 해시·크기를 줘야 한다)
     private func load() async {
-        guard let j = try? await room.req("readShared", ["path": .string(path)], toast: false) else { return }
+        guard let j = try? await room.req("readShared", ["path": .string(path)], toast: false) else {
+            if case .loading = phase { phase = .failed }
+            return
+        }
         if j["tooBig"]?.bool == true { phase = .tooBig; return }
-        guard let d = j["base64"]?.string.flatMap({ Data(base64Encoded: $0) }) else { return }
+        guard let d = j["base64"]?.string.flatMap({ Data(base64Encoded: $0) }) else {
+            if case .loading = phase { phase = .failed }
+            return
+        }
+        let key = "\(d.count):\(d.hashValue)"
+        if key == shownKey { return } // 같은 내용이면 그림·웹뷰를 다시 만들지 않는다
+        shownKey = key
         switch kind {
         case .image: if let img = NSImage(data: d) { phase = .image(img) }
         case .html: phase = .html(VisualPage.html(path: path, data: d))

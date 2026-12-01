@@ -14,12 +14,46 @@ struct PublicRoomItem: Identifiable, Equatable {
     }
 }
 
+/// [Claude 로그인] 진행 상태. 화면(HomeView)은 방을 오가면 다시 만들어지므로 @Local 이 아니라 여기에 둬서 이어 보이게 한다
+/// (코어가 5분 안에 끝내고 `LOGIN_TIMEOUT` 으로 알린다. [취소] 는 claudeLoginCancel)
+@MainActor @Observable
+final class ClaudeLoginRun {
+    static let shared = ClaudeLoginRun()
+    private(set) var busy = false
+    private var cancelled = false
+
+    func start(_ app: AppModel) {
+        guard !busy else { return } // 이미 떠 있으면 하나 더 띄우지 않는다
+        busy = true
+        cancelled = false
+        Task {
+            do {
+                // 코어가 5분 뒤 끝내지만 옛 코어 대비로 앱도 330초에 기다리기를 그만둔다
+                _ = try await app.call("claudeLogin", timeout: .seconds(330), toast: false)
+            } catch where !cancelled {
+                switch error as? CoreError {
+                case .remote("LOGIN_TIMEOUT")?, .timeout?: app.toast("로그인 시간이 지났어요(5분). 다시 눌러 주세요")
+                default: app.toast(AppModel.message(error))
+                }
+            } catch {}
+            busy = false
+            await app.refreshClaude()
+        }
+    }
+
+    func cancel(_ app: AppModel) {
+        guard busy else { return }
+        cancelled = true
+        Task { _ = try? await app.call("claudeLoginCancel", toast: false) }
+    }
+}
+
 /// 방을 고르지 않았을 때 사이드바 오른쪽에 보이는 홈: Claude 사용량 · 참가할 수 있는 방 · 업데이트 확인 · 로그아웃
 struct HomeView: View {
     let app: AppModel
     @Local private var publicRooms: [PublicRoomItem] = []
     @Local private var joining: Int?
-    @Local private var loginBusy = false
+    private var login: ClaudeLoginRun { .shared }
     @Local private var checking = false
 
     var body: some View {
@@ -81,16 +115,12 @@ struct HomeView: View {
             }
             Spacer(minLength: 0)
             if !c.loggedIn {
-                Button(loginBusy ? "로그인 중…" : "Claude 로그인") {
-                    loginBusy = true
-                    Task {
-                        _ = try? await app.call("claudeLogin", timeout: nil)
-                        loginBusy = false
-                        await app.refreshClaude()
-                    }
+                HStack(spacing: 8) {
+                    if login.busy { Button("취소") { login.cancel(app) }.buttonStyle(.text) }
+                    Button(login.busy ? "로그인 중…" : "Claude 로그인") { login.start(app) }
+                        .buttonStyle(.baton(.primary, .small))
+                        .disabled(login.busy)
                 }
-                .buttonStyle(.baton(.primary, .small))
-                .disabled(loginBusy)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)

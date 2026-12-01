@@ -120,17 +120,19 @@ final class PreviewState {
     }
 
     /// 내 맥 공유 폴더의 파일을 덮어쓴다. 올리는 일은 코어의 공유 폴더 동기화가 한다(충돌이면 "내 수정" 사본)
-    func save() {
-        guard dirty, let url = fileURL else { return }
+    @discardableResult
+    func save() -> Bool {
+        guard dirty, let url = fileURL else { return false }
         do { try PreviewEdit.save(draft, to: url) } catch {
             toast("저장하지 못했어요")
-            return
+            return false
         }
         saved = draft
         show(Data(draft.utf8))
         toast(PreviewEdit.savedToast)
         // 폴더 감시가 1.5초 뒤 올리지만 바로 올린다
         Task { _ = try? await room.req("listShared", toast: false) }
+        return true
     }
 
     private func toast(_ text: String) {
@@ -269,6 +271,7 @@ struct PreviewView: View {
             ConfirmSheet(
                 title: PreviewEdit.dirtyTitle, message: PreviewEdit.dirtyMessage,
                 confirmLabel: p == .close ? "저장 안 하고 닫기" : "저장 안 하고 보기", danger: true,
+                safeLabel: "저장", onSafe: { if state.save() { if p == .close { state.forceClose?() } else { state.discardAndView() } } },
                 onConfirm: { if p == .close { state.forceClose?() } else { state.discardAndView() } })
         }
         .task { await state.load(initial: true) }

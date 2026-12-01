@@ -163,6 +163,7 @@ struct ReposPanel: View {
                     }
                     .buttonStyle(.plain)
                     .help("목록에서 빼기(폴더는 그대로)")
+                    .accessibilityLabel("\(ToolText.shortPath(d)) 목록에서 빼기")
                 }
             }
         }

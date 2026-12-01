@@ -6,6 +6,9 @@ struct ConfirmSheet: View {
     let message: String
     let confirmLabel: String
     var danger = false
+    /// 있으면 맨 오른쪽 기본 버튼(Enter)으로 둔다. 위험한 확인 버튼은 그 왼쪽으로 가고 Enter 를 받지 않는다
+    var safeLabel: String?
+    var onSafe: () -> Void = {}
     let onConfirm: () -> Void
 
     @Environment(\.dismiss) private var dismiss
@@ -20,9 +23,20 @@ struct ConfirmSheet: View {
                 Button("취소") { dismiss() }
                     .buttonStyle(.baton(.secondary, .regular))
                     .keyboardShortcut(.cancelAction)
-                Button(confirmLabel) { dismiss(); onConfirm() }
-                    .buttonStyle(.baton(danger ? .danger : .primary, .regular))
-                    .keyboardShortcut(.defaultAction)
+                // 위험한 확인 버튼에는 Enter 를 붙이지 않는다(Enter 는 안전한 버튼이 있으면 그것, 없으면 아무것도 안 함)
+                if danger {
+                    Button(confirmLabel) { dismiss(); onConfirm() }
+                        .buttonStyle(.baton(.danger, .regular))
+                } else {
+                    Button(confirmLabel) { dismiss(); onConfirm() }
+                        .buttonStyle(.baton(.primary, .regular))
+                        .keyboardShortcut(.defaultAction)
+                }
+                if let safeLabel {
+                    Button(safeLabel) { dismiss(); onSafe() }
+                        .buttonStyle(.baton(.primary, .regular))
+                        .keyboardShortcut(.defaultAction)
+                }
             }
             .padding(.top, 8)
         }

@@ -68,6 +68,7 @@ struct BackgroundPanel: View {
                     .frame(height: 24).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityValue(open ? "펼침" : "접힘")
                 if t.running, model.canStop(t) {
                     if model.stopping.contains(t.id) {
                         ProgressView().controlSize(.mini).frame(width: 16, height: 16)
@@ -76,7 +77,7 @@ struct BackgroundPanel: View {
                             Image(systemName: "stop.fill").font(.system(size: 9)).foregroundStyle(Theme.dangerText)
                                 .frame(width: 20, height: 20).contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain).help("중단")
+                        .buttonStyle(.plain).help("중단").accessibilityLabel("\(t.title) 중단")
                     }
                 }
             }
